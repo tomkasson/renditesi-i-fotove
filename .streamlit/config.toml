@@ -1,5 +1,5 @@
-# Renditësi i Fotove: pamja si ArcGIS Pro (gri-blu, kënde pak të rrumbullakëta; ndjek modalitetin e Windows-it).
-# Faqet lidhen me ribbon-in lart (kuadri.py), jo me menunë anësore ose shiritin e Streamlit.
+# Renditësi i Fotove: pamja "Indigo i qetë" (ndjek modalitetin e çelët/të errët të Windows-it).
+# Faqet lidhen me shiritin lart (st.navigation te app.py), jo me menunë anësore.
 
 [client]
 showSidebarNavigation = false
@@ -7,29 +7,28 @@ toolbarMode = "minimal"  # fsheh "Deploy" dhe menunë e zhvilluesit
 
 [theme]
 font = "Segoe UI, system-ui, sans-serif"
-baseFontSize = 14
-headingFontWeights = [600, 600, 600, 600, 600, 600]
-headingFontSizes = ["1.6rem", "1.35rem", "1.15rem", "1rem", "0.95rem", "0.85rem"]
-baseRadius = "0.25rem"
-buttonRadius = "0.2rem"
+headingFontWeights = [700, 650, 650, 600, 600, 600]
+headingFontSizes = ["2rem", "1.6rem", "1.3rem", "1.1rem", "1rem", "0.9rem"]
+baseRadius = "0.75rem"
+buttonRadius = "0.6rem"
 showWidgetBorder = true
 
 [theme.light]
-primaryColor = "#007AC2"
-backgroundColor = "#F8F8F8"
-secondaryBackgroundColor = "#FFFFFF"
-textColor = "#151515"
-borderColor = "#D4D4D4"
-linkColor = "#00619B"
-greenColor = "#35AC46"
-blueColor = "#007AC2"
+primaryColor = "#4F46E5"
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#EEF2F7"
+textColor = "#0F172A"
+borderColor = "#E2E8F0"
+linkColor = "#4338CA"
+greenColor = "#059669"
+blueColor = "#4F46E5"
 
 [theme.dark]
-primaryColor = "#009AF2"
-backgroundColor = "#1E1E1E"
-secondaryBackgroundColor = "#2B2B2B"
-textColor = "#E0E0E0"
-borderColor = "#4A4A4A"
-linkColor = "#00A0FF"
-greenColor = "#36DA43"
-blueColor = "#009AF2"
+primaryColor = "#818CF8"
+backgroundColor = "#0F172A"
+secondaryBackgroundColor = "#1E293B"
+textColor = "#E2E8F0"
+borderColor = "#334155"
+linkColor = "#A5B4FC"
+greenColor = "#34D399"
+blueColor = "#818CF8"

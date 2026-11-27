@@ -1355,7 +1355,6 @@ def person_grid(tiles):
     if not tiles:
         st.success("Asnjë person këtu: të gjithë kanë emër, ose kërkimi nuk gjeti asgjë.", icon=":material/check_circle:")
         return
-    k = {0: GRID_K, 1: 6}.get(ss.get("panes_on", 0), 5)  # panelet anash (kuadri.py) e ngushtojnë faqen
     n = min(ss.get("grid_n", 63), len(tiles))
     from concurrent.futures import ThreadPoolExecutor
 
@@ -1378,9 +1377,9 @@ def person_grid(tiles):
     for m in strips_todo:
         strips.append([t for t in flat_t[i0:i0 + len(m)] if t])
         i0 += len(m)
-    for i in range(0, n, k):
-        cols = st.columns(k, gap="small")
-        for col, r, t, strip in zip(cols, tiles[i:i + k], thumbs[i:i + k], strips[i:i + k]):
+    for i in range(0, n, GRID_K):
+        cols = st.columns(GRID_K, gap="small")
+        for col, r, t, strip in zip(cols, tiles[i:i + GRID_K], thumbs[i:i + GRID_K], strips[i:i + GRID_K]):
             with col.container(border=True, gap="small"):
                 sk = gk(f"psel_{r}")
                 ss[sk] = r in ss.setdefault("psel", set())
