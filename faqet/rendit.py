@@ -214,7 +214,7 @@ with right, st.container(border=True):
                                      " · renditja e mëparshme këtu do të zëvendësohet" if has_log else ""))
     if st.button(f"Ri-rendit {what}" if has_log else f"{verb} {what}",
                  icon=":material/autorenew:" if has_log else ":material/play_arrow:", type="primary",
-                 width="stretch", disabled=not planned or not out_dir or not space_ok):
+                 width="stretch", disabled=not planned or not out_dir or not space_ok)             or (ss.pop("cmd_copy", False) and planned and out_dir and space_ok):
         bar = st.progress(0.0, text="Duke filluar...")
         if has_log:
             bar.progress(0.0, text="Po heq renditjen e mëparshme...")
@@ -235,7 +235,7 @@ with right, st.container(border=True):
                     st.text(f"{p}: {e}")
     c1, c2, c3 = st.columns(3)
     if c1.button("Raporti", icon=":material/description:", width="stretch", disabled=not out_dir,
-                 help="Krijon raportin me të gjithë skedarët dhe çfarë do të ndodhë me secilin, pa kopjuar asgjë."):
+                 help="Krijon raportin me të gjithë skedarët dhe çfarë do të ndodhë me secilin, pa kopjuar asgjë.")             or (ss.pop("cmd_report", False) and out_dir):
         bar = st.progress(0.0, text="Po krijoj raportin...")
         rep_path = make_report(False, (), bar)
         bar.empty()

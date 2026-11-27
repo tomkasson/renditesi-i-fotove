@@ -542,6 +542,12 @@ h5.button("Shto lidhje", icon=":material/add_link:", type="primary", width="stre
           on_click=open_add, kwargs={"y": center or une},
           help="Familje (edhe gjyshër, xhaxhallarë, kushërinj), shok, shkollë, punë.")
 
+if ss.pop("cmd_link", False):  # "Shto lidhje" nga ribbon-i
+    open_add(y=center or une)
+if ss.pop("cmd_addperson", False):  # "Shto person" nga ribbon-i: dritarja është te Databaza
+    ss.cmd_addperson = True
+    st.switch_page(ui.PAGES["databaza"])
+
 # ----- pema -----
 lay = cached_layout(json.dumps(data, sort_keys=True, ensure_ascii=False), center, up, down, only, tuple(sorted(FACES)),
                     getattr(pema, "_LOADED", 0))

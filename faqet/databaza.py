@@ -173,7 +173,7 @@ with h1:
     ui.header("Databaza e personave", "Të gjithë personat në një vend: me foto dhe pa foto. Kliko një rresht dhe "
               "ndrysho gjithçka te karta djathtas.", ":material/table_rows:")
 if pema is not None and h2.button("Shto person", icon=":material/person_add:", type="primary", width="stretch",
-                                  key="db_add", help="Shto dikë të ri (edhe pa foto), me një lidhje te pema"):
+                                  key="db_add", help="Shto dikë të ri (edhe pa foto), me një lidhje te pema")         or (pema is not None and ss.pop("cmd_addperson", False)):
     add_person_dialog()
 
 q = st.text_input("Kërko", key="db_q", placeholder="Kërko emrin ose numrin e personit...", icon=":material/search:",

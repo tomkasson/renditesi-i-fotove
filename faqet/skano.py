@@ -110,7 +110,7 @@ if err:
     st.error(err, icon=":material/error:")
 
 if st.button("Skano dhe analizo", icon=":material/search:", type="secondary" if (hist or catalog) else "primary",
-             width="stretch", disabled=not sources or bool(bad)):
+             width="stretch", disabled=not sources or bool(bad)) or (ss.pop("cmd_scan", False) and sources and not bad):
     status = st.empty()
     found = []
     scan_stats = {}

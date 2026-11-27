@@ -37,6 +37,9 @@ if not groups:
     ui.next_step("Vazhdo: Rendit", "rendit")
     st.stop()
 
+if ss.pop("cmd_addperson", False):  # "Shto person" nga ribbon-i: dritarja është te Databaza
+    ss.cmd_addperson = True
+    st.switch_page(ui.PAGES["databaza"])
 persons = ui.visible(ui.prepare_people())  # pa ata që u fshehën ("nuk e njoh / s'më duhet")
 n_named = sum(1 for r in persons if ss.names.get(r, "").strip())
 
@@ -49,15 +52,12 @@ with h2:
     st.progress(n_named / max(1, len(persons)), text=f"**{n_named}** nga {len(persons)} kanë emër")
 
 # ----- shiriti i veglave -----
-t1, t2, t3, t4, t5, t6 = st.columns([2.6, 2.4, 1.5, 1.2, 0.55, 1.9], vertical_alignment="center")
-if ss.get("pview") not in (ui.VIEW_GRID, ui.VIEW_DB, ui.VIEW_CARDS):  # emri i vjetër "Të gjithë"
-    ss.pop("pview", None)
-view = t1.segmented_control("Pamja", [ui.VIEW_GRID, ui.VIEW_DB, ui.VIEW_CARDS], default=ui.VIEW_GRID, key="pview",
-                            required=True, persist_state="session", label_visibility="collapsed")
+# Pamja (Rrjetë/Databaza/Karta) dhe "Vetëm pa emër" janë te ribbon-i lart (kuadri.py, skeda Personat).
+t2, t4, t5, t6 = st.columns([4.2, 1.2, 0.55, 1.9], vertical_alignment="center")
+view = ss.get("pview") if ss.get("pview") in (ui.VIEW_GRID, ui.VIEW_DB, ui.VIEW_CARDS) else ui.VIEW_GRID
 q = t2.text_input("Kërko", key="people_q", placeholder="Kërko emrin...", icon=":material/search:",
                   label_visibility="collapsed")
-only = t3.toggle("Vetëm pa emër", key="only_unnamed", persist_state="session",
-                 help="Fshih personat që i ke emërtuar, që të shohësh vetëm ata që mbeten.")
+only = bool(ss.get("only_unnamed"))
 with t4.popover("Sa", icon=":material/tune:", width="stretch", help="Sa persona të shfaqen"):
     if len(groups) > 1:
         if ss.get("show_n") and ss.show_n > len(groups):
@@ -114,7 +114,7 @@ if bucket:  # filtri kalon mbi të gjithë personat, jo vetëm sa shfaqen ("Sa")
                + " foto")
 if t6.button(f"Fotot pa vend ({len(lost)})", icon=":material/inventory_2:", width="stretch", key="inbox_open",
              disabled=not lost, help="Fytyrat që i hoqe nga një person. AI-ja propozon kujt mund t'i përkasin; deri "
-                                     "atëherë shkojnë te 'Të tjerë'."):
+                                     "atëherë shkojnë te 'Të tjerë'.") or (ss.pop("cmd_inbox", False) and lost):
     ss.inbox_n = 48
     ui.inbox_dialog()
 

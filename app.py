@@ -9,6 +9,7 @@ import sys
 
 import streamlit as st
 
+import kuadri
 import ui
 
 
@@ -23,6 +24,7 @@ def _fresh(m):
 
 
 ui = _fresh(ui)
+kuadri = _fresh(kuadri)
 for _name in ("core", "historiku", "ai", "pema", "report"):  # reload i ndryshon në vend: ui.core etj. mbeten të sakta
     if _name in sys.modules:
         _fresh(sys.modules[_name])
@@ -30,7 +32,7 @@ for _name in ("core", "historiku", "ai", "pema", "report"):  # reload i ndryshon
 st.set_page_config(page_title="Renditësi i Fotove", page_icon=":material/photo_library:", layout="wide")
 ui.init_state()
 # më pak hapësirë bosh mbi titull (shiriti lart e zë tashmë vendin e kokës së faqes)
-st.html("<style>[data-testid='stMainBlockContainer']{padding-top:3.25rem;padding-bottom:3rem}</style>")
+st.html("<style>[data-testid='stMainBlockContainer']{padding-top:.4rem;padding-bottom:3rem}</style>")
 
 ss = st.session_state
 n_people = len({ui.root(g["id"]) for g in ss.groups}) if ss.get("groups") and "owner" in ss else (
@@ -43,8 +45,8 @@ pages = [
     st.Page("faqet/rendit.py", title="Rendit", icon=":material/folder_copy:", url_path="rendit"),
     st.Page("faqet/pema_lidhjet.py", title="Pema", icon=":material/account_tree:", url_path="pema"),
 ]
-if ui.start_wanted():  # faqja e fillimit (si te ArcGIS Pro): skanimet e fundit + "Fillo", pa shiritin lart
-    st.navigation(pages, position="hidden")
+nav = st.navigation(pages, position="hidden")  # skedat janë te ribbon-i (kuadri.py), jo te shiriti i Streamlit
+if ui.start_wanted():  # faqja e fillimit (si te ArcGIS Pro): skanimet e fundit + "Fillo"
     ui.start_page()
     st.stop()
-st.navigation(pages, position="top").run()
+kuadri.layout(nav)  # ribbon lart, Përmbajtja majtas, faqja në mes, Detajet djathtas, gjendja poshtë
