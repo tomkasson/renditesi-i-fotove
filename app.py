@@ -43,4 +43,6 @@ pages = [
     st.Page("faqet/rendit.py", title="Rendit", icon=":material/folder_copy:", url_path="rendit"),
     st.Page("faqet/pema_lidhjet.py", title="Pema", icon=":material/account_tree:", url_path="pema"),
 ]
-st.navigation(pages, position="top").run()
+nav = st.navigation(pages, position="top")
+ui.maybe_start_dialog()  # "Vazhdo ku e le": skanimet e fundit, sapo hapet programi
+nav.run()

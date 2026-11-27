@@ -92,7 +92,8 @@ with left:
         st.markdown("**:material/account_tree: Si të dalin dosjet?**")
         presets = list(ui.PRESETS)
         keep_valid("struktura", presets)
-        choice = st.pills("Struktura e dosjeve", presets, default=ui.PER_PERSON if ss.get("groups") else "Viti → Muaji",
+        ss.setdefault("struktura", ui.PER_PERSON if ss.get("groups") else "Viti → Muaji")  # pa default=: vlera vjen
+        choice = st.pills("Struktura e dosjeve", presets,  # edhe nga butoni "Eksporto" te Personat
                           key="struktura", required=True, persist_state="session",
                           format_func=lambda p: f"{ui.PRESET_ICON.get(p, '')} {p}", label_visibility="collapsed")
         if choice in ui.PRESET_HELP:
@@ -108,11 +109,20 @@ with left:
             ]
             levels = [lv for lv in levels if lv != none]
         per_person = choice == ui.PER_PERSON
-        others = True
+        others, only = True, []
         if per_person:
+            names = Counter(n for r in live for n in core.row_people(r) if n != core.OTHERS)
+            keep_valid("only_persons", list(names), multi=True)
+            only = st.multiselect(":material/person: Cilët persona?", sorted(names, key=lambda n: (n.endswith("pa emër"),
+                                                                                                n.casefold())),
+                                  key="only_persons", persist_state="session", placeholder="Të gjithë",
+                                  format_func=lambda n: f"{n} ({names[n]})",
+                                  help="Bosh = të gjithë personat. Zgjidh një ose disa për të eksportuar vetëm fotot "
+                                       "e tyre (pa 'Të tjerë' dhe pa video).")
             others = st.toggle(f"Përfshi edhe dosjen '{core.OTHERS}'", True, key="opt_others", persist_state="session",
+                               disabled=bool(only),
                                help="Fotot me njerëz ku nuk u njoh asnjë nga personat (p.sh. njerëz që dalin rrallë "
-                                    "ose fytyra të vogla në sfond).")
+                                    "ose fytyra të vogla në sfond).") and not only
         with st.expander("Më shumë opsione", icon=":material/tune:"):
             fallback = st.toggle("Përdor datën e skedarit kur mungon data e fotos", True, key="opt_fallback",
                                  persist_state="session",
@@ -123,11 +133,15 @@ with left:
         if move:
             st.warning("Zhvendosja i heq fotot (dhe videot) nga vendi i tyre. Mund ta anulosh, por kopjimi është "
                        "më i sigurt.", icon=":material/warning:")
-        if per_person and vmode == "with":
+        if per_person and vmode == "with" and not only:
             st.caption(f"Te 'Çdo person' videot shkojnë te dosja '{core.VIDEOS}' → Viti → Muaji "
                        "(AI-ja nuk njeh persona brenda videove).")
 
-planned = core.plan_layout(rows, levels, allowed, skip_dups, fallback, per_person, others, videos=vmode, skip=voff)
+planned = core.plan_layout(rows, levels, allowed, skip_dups, fallback, per_person, others, videos=vmode, skip=voff,
+                           only=only)
+if only and out_dir:  # eksporti i disa personave del në dosjen e vet: nuk prek (as zëvendëson) renditjen e plotë
+    _tag = ", ".join(only[:3]) + (f" +{len(only) - 3}" if len(only) > 3 else "")
+    out_dir = os.path.join(out_dir, core._safe(f"Eksport · {_tag}"))
 n_vid = sum(1 for s, _ in planned if s in vid_paths)
 n_ph = len(planned) - n_vid
 
@@ -196,7 +210,8 @@ with right, st.container(border=True):
     has_log = os.path.exists(os.path.join(out_dir, core.LOG_NAME)) if out_dir else False
     verb = "Zhvendos" if move else "Kopjo"
     what = f"{n_ph} foto" + (f" + {n_vid} video" if n_vid else "")
-    st.caption(f"Te: `{out_dir}`" + (" · renditja e mëparshme këtu do të zëvendësohet" if has_log else ""))
+    st.caption(f"Te: `{out_dir}`" + (" · eksporti i mëparshëm këtu do të zëvendësohet" if has_log and only else
+                                     " · renditja e mëparshme këtu do të zëvendësohet" if has_log else ""))
     if st.button(f"Ri-rendit {what}" if has_log else f"{verb} {what}",
                  icon=":material/autorenew:" if has_log else ":material/play_arrow:", type="primary",
                  width="stretch", disabled=not planned or not out_dir or not space_ok):

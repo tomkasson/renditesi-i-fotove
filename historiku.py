@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 import paths  # noqa: E402
 
 DIR = os.environ.get("RENDITESI_HISTORIKU") or paths.data("skanimet")  # për prova
-KEEP = 5
+KEEP = 10
 
 
 def _index_path():

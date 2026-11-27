@@ -431,14 +431,16 @@ VIDEOS = "Videot"
 
 
 def plan_layout(rows, levels, allowed_cats=None, skip_dups=True, fallback_mtime=True,
-                per_person=False, others=True, videos="with", skip=None):
+                per_person=False, others=True, videos="with", skip=None, only=None):
     """Një destinacion për çdo foto, sipas niveleve të zgjedhura (p.sh. ['Viti', 'Muaji']).
 
     per_person=True: vetëm fotot me njerëz, dhe çdo foto shkon te dosja e SECILIT person që është në të.
     Fotot me fytyra pa person të njohur shkojnë te 'Të tjerë' (nëse others=True).
     videos: 'own' → Videot/Viti/Muaji; 'with' → si fotot (te per_person: Videot/..., se AI-ja nuk njeh
     persona në video); 'none' → asnjë video. skip: shtigjet që përdoruesi i hoqi (p.sh. videot pa ✔).
+    only: (vetëm me per_person) emrat e personave që eksportohen; pa 'Të tjerë' dhe pa video.
     """
+    only = set(only or []) if per_person else set()
     out = []
     for row in rows:
         if skip_dups and row["dyfishe"]:
@@ -449,13 +451,17 @@ def plan_layout(rows, levels, allowed_cats=None, skip_dups=True, fallback_mtime=
             continue
         name = os.path.basename(row["shtegu"])
         if row.get("lloji") == "video" and (videos != "with" or per_person):
-            if videos == "none":
+            if videos == "none" or only:
                 continue
             parts = [VIDEOS] + [_safe(_level_folder(row, lv, fallback_mtime)) for lv in ("Viti", "Muaji")]
             out.append((row["shtegu"], [os.path.join(*parts, name)]))
             continue
         if per_person:
             persons = row_people(row)
+            if only:
+                persons = [p for p in persons if p in only]
+                if not persons:
+                    continue
             if not persons:
                 if not (others and has_faces(row)):
                     continue

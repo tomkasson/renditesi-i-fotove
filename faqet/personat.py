@@ -15,6 +15,8 @@ HELP = """
   **Bashkoji pa emër** ose **Fshihi**. Fytyrat e vogla nën kartë tregojnë fotot e tjera të personit.
 - Te :material/photo_library: **Fotot**: nën çdo foto del dosja (shtegu kur kalon me miun), :material/open_in_new: e
   hap foton dhe :material/folder_open: hap dosjen.
+- :material/ios_share: **Eksporto** (te karta me emër ose te **Fotot**): kopjon vetëm fotot e atij personi, te faqja
+  Rendit ("Cilët persona?"), në një dosje më vete.
 - AI-ja shpesh e ndan të njëjtin person në disa grupe (mosha, syze, dritë): :material/person_search: **Gjej** i
   gjen dhe i bashkon. Numri te butoni = sa grupe ngjajnë shumë.
 - :material/photo_library: **Fotot**: kontrollo dhe hiq me ❌ ato që s'janë ky person. Shkojnë te *Fotot pa vend*.

@@ -1029,6 +1029,13 @@ def _rm_key(r, p):
     return gk(f"rm_{r}_{hashlib.md5(p.encode()).hexdigest()[:12]}")
 
 
+def export_person(r):
+    """Shkurtorja 'Eksporto': hap Rendit me strukturën 'Çdo person' dhe vetëm këtë person të zgjedhur."""
+    ss.only_persons = [plabel(r)]
+    ss.struktura = PER_PERSON
+    st.switch_page(PAGES["rendit"])
+
+
 @st.dialog("👀 Të gjitha fotot", width="large", on_dismiss="rerun")
 def show_all_dialog(r):
     ensure_people_state()
@@ -1063,10 +1070,13 @@ def show_all_dialog(r):
             row.button(":material/open_in_new:", key=pk, on_click=open_photo, args=(p,), help=f"Hap foton: {p}")
             row.button(":material/folder_open:", key=pk + "_d", on_click=open_photo, args=(p, True),
                        help="Hap dosjen me këtë foto të zgjedhur")
-    b1, b2 = st.columns(2)
+    b1, b2, b3 = st.columns(3)
     if n < len(paths):
         b1.button(f"⬇ Shfaq edhe {min(DLG_N, len(paths) - n)} ({n} nga {len(paths)})", on_click=_more, width="stretch")
-    if b2.button("✔ Mbaro", type="primary", width="stretch"):
+    if b2.button("Eksporto fotot", icon=":material/ios_share:", width="stretch", key=f"dlg_export_{r}",
+                 help=f"Kopjo vetëm fotot e {plabel(r)} në një dosje (te faqja Rendit)"):
+        export_person(r)
+    if b3.button("✔ Mbaro", type="primary", width="stretch"):
         st.rerun()
     if gone:
         with st.expander(f"❌ Të hequrat nga {plabel(r)} ({len(gone)})"):
@@ -1393,6 +1403,9 @@ def person_grid(tiles):
                 st.caption(f"{n_paths} foto" + (f" · {len(mem)} pjesë" if len(mem) > 1 else "")
                            + (" · :orange[jashtë]" if r in ss.excl else ""))
                 b1, b2, b3 = st.columns(3, gap="small")
+                if named and b3.button(":material/ios_share:", key=gk(f"texp_{r}"), width="stretch",
+                                       help=f"Eksporto vetëm fotot e {named} (hap Rendit me këtë person)"):
+                    export_person(r)
                 if not named:
                     b3.button(":material/visibility_off:", key=gk(f"thide_{r}"), width="stretch", on_click=_hide,
                               args=(r,), help="Nuk e njoh / s'më duhet: fshihe këtu dhe në skanimet e tjera. "
@@ -1749,6 +1762,41 @@ def open_scan(sid):
     ss.sources = "\n".join(info.get("dosjet", []))
 
 
+@st.dialog("Vazhdo ku e le", width="large")
+def start_dialog(hist):
+    """Dritarja e parë kur hapet programi: skanimet e fundit, që të rihapen me një klikim."""
+    st.caption("Skanimet e tua të fundit. Hape njërin menjëherë (pa lexuar diskun përsëri), ose nis një skanim të ri. "
+               "Emrat, pema dhe personat e fshehur janë të përbashkët për të gjitha skanimet.")
+    for i, h in enumerate(hist):
+        with st.container(border=True):
+            c1, c2 = st.columns([4, 1.3], vertical_alignment="center")
+            folders = h.get("dosjet") or []
+            c1.markdown((":material/bolt: **I fundit** · " if i == 0 else "") + f"**{h['koha']}** · "
+                        + f"{h.get('foto', h.get('gjithsej', 0)):,} foto".replace(",", " ")
+                        + (f" · {h['video']} video" if h.get("video") else "")
+                        + (f" · {h['grupe']} grupe fytyrash" if h.get("grupe") else ""))
+            c1.caption(" · ".join(d.replace("\\", "\\\\") for d in folders[:3])  # "D:\\" pa u ngrënë nga markdown
+                       + (f" +{len(folders) - 3}" if len(folders) > 3 else ""))
+            if c2.button("Hape", icon=":material/folder_open:", type="primary" if i == 0 else "secondary",
+                         width="stretch", key=f"start_open_{h['id']}", on_click=open_scan, args=(h["id"],)):
+                st.rerun()  # rinis gjithë faqen (jo vetëm dritaren), që dritarja të mbyllet
+    b1, b2 = st.columns(2)
+    if b1.button("Skanim i ri", icon=":material/search:", width="stretch", key="start_new"):
+        st.switch_page(PAGES["skano"])
+    if b2.button("Mbyll", icon=":material/close:", width="stretch", key="start_close"):
+        st.rerun()
+
+
+def maybe_start_dialog():
+    """Një herë për seancë, kur programi hapet pa skanim të hapur dhe ka skanime të ruajtura."""
+    if ss.get("start_shown") or ss.get("records") is not None or os.environ.get("RENDITESI_NO_START"):
+        return
+    ss.start_shown = True
+    hist = historiku.items()
+    if hist:
+        start_dialog(hist)
+
+
 def delete_scan(sid):
     historiku.delete(sid)
     if ss.get("scan_id") == sid:
@@ -1806,7 +1854,10 @@ def current_rows():
     recs = ss.get("records")
     if recs:
         persons = prepare_people() if ss.get("groups") else []
-        people = people_map(shown_persons(persons)) if persons else {}
+        pick = shown_persons(persons) if persons else []
+        want = set(ss.get("only_persons") or [])  # eksporti i një personi: edhe kur s'është mes të shfaqurve ("Sa")
+        pick += [r for r in persons if r not in pick and plabel(r) in want]
+        people = people_map(pick) if persons else {}
         return core.build_rows(recs, people, CAT_LABELS), "skanim"
     _, out_dir, _ = scan_context()
     catalog = core.load_catalog(out_dir) if out_dir else None
