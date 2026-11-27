@@ -1402,26 +1402,28 @@ def person_grid(tiles):
                     st.image(strip, width=24)
                 st.caption(f"{n_paths} foto" + (f" · {len(mem)} pjesë" if len(mem) > 1 else "")
                            + (" · :orange[jashtë]" if r in ss.excl else ""))
-                b1, b2, b3 = st.columns(3, gap="small")
-                if named and b3.button(":material/ios_share:", key=gk(f"texp_{r}"), width="stretch",
-                                       help=f"Eksporto vetëm fotot e {named} (hap Rendit me këtë person)"):
-                    export_person(r)
-                if not named:
-                    b3.button(":material/visibility_off:", key=gk(f"thide_{r}"), width="stretch", on_click=_hide,
-                              args=(r,), help="Nuk e njoh / s'më duhet: fshihe këtu dhe në skanimet e tjera. "
-                                              "Fotot e tij shkojnë te 'Të tjerë'. Kthehet nga 'Të fshehur' poshtë.")
-                if b1.button(":material/photo_library:", key=gk(f"tall_{r}"), width="stretch",
-                             help=f"Shiko të gjitha {n_paths} fotot (dhe hiq ato që s'janë ky person)"):
+                # 3 ikona në një rresht pa korniza: te kolonat e ngushta (3 × ~40 px) ikonat priteshin
+                bar = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center",
+                                   gap=None)
+                if bar.button(":material/photo_library:", key=gk(f"tall_{r}"), type="tertiary",
+                              help=f"Shiko të gjitha {n_paths} fotot (dhe hiq ato që s'janë ky person)"):
                     ss.dlg_n = DLG_N
                     show_all_dialog(r)
-                if b2.button(":material/person_search:" + (f" {strong}" if strong else ""), key=gk(f"tfind_{r}"),
-                             width="stretch", disabled=not cands, type="primary" if strong else "secondary",
-                             help=(f"Gjej të tjera: {strong} grupe ngjajnë mbi {int(AUTO_PICK * 100)}% (me shumë "
-                                   "gjasë po ky person)" if strong
-                                   else f"Gjej të tjera: {len(cands)} grupe ngjajnë pak" if cands
-                                   else "Asnjë grup tjetër nuk i ngjan")):
+                if bar.button(":material/person_search:" + (f" {strong}" if strong else ""), key=gk(f"tfind_{r}"),
+                              disabled=not cands, type="primary" if strong else "tertiary",
+                              help=(f"Gjej të tjera: {strong} grupe ngjajnë mbi {int(AUTO_PICK * 100)}% (me shumë "
+                                    "gjasë po ky person)" if strong
+                                    else f"Gjej të tjera: {len(cands)} grupe ngjajnë pak" if cands
+                                    else "Asnjë grup tjetër nuk i ngjan")):
                     ss.find_n = 25
                     find_dialog(r)
+                if named and bar.button(":material/ios_share:", key=gk(f"texp_{r}"), type="tertiary",
+                                        help=f"Eksporto vetëm fotot e {named} (hap Rendit me këtë person)"):
+                    export_person(r)
+                if not named:
+                    bar.button(":material/visibility_off:", key=gk(f"thide_{r}"), type="tertiary", on_click=_hide,
+                               args=(r,), help="Nuk e njoh / s'më duhet: fshihe këtu dhe në skanimet e tjera. "
+                                               "Fotot e tij shkojnë te 'Të tjerë'. Kthehet nga 'Të fshehur' poshtë.")
     if n < len(tiles):
         st.button(f"Shfaq edhe {min(63, len(tiles) - n)} ({n} nga {len(tiles)})", icon=":material/expand_more:",
                   on_click=lambda: ss.update(grid_n=n + 63), width="stretch")
@@ -1762,39 +1764,126 @@ def open_scan(sid):
     ss.sources = "\n".join(info.get("dosjet", []))
 
 
-@st.dialog("Vazhdo ku e le", width="large")
-def start_dialog(hist):
-    """Dritarja e parë kur hapet programi: skanimet e fundit, që të rihapen me një klikim."""
-    st.caption("Skanimet e tua të fundit. Hape njërin menjëherë (pa lexuar diskun përsëri), ose nis një skanim të ri. "
-               "Emrat, pema dhe personat e fshehur janë të përbashkët për të gjitha skanimet.")
-    for i, h in enumerate(hist):
-        with st.container(border=True):
-            c1, c2 = st.columns([4, 1.3], vertical_alignment="center")
-            folders = h.get("dosjet") or []
-            c1.markdown((":material/bolt: **I fundit** · " if i == 0 else "") + f"**{h['koha']}** · "
-                        + f"{h.get('foto', h.get('gjithsej', 0)):,} foto".replace(",", " ")
-                        + (f" · {h['video']} video" if h.get("video") else "")
-                        + (f" · {h['grupe']} grupe fytyrash" if h.get("grupe") else ""))
-            c1.caption(" · ".join(d.replace("\\", "\\\\") for d in folders[:3])  # "D:\\" pa u ngrënë nga markdown
-                       + (f" +{len(folders) - 3}" if len(folders) > 3 else ""))
-            if c2.button("Hape", icon=":material/folder_open:", type="primary" if i == 0 else "secondary",
-                         width="stretch", key=f"start_open_{h['id']}", on_click=open_scan, args=(h["id"],)):
-                st.rerun()  # rinis gjithë faqen (jo vetëm dritaren), që dritarja të mbyllet
-    b1, b2 = st.columns(2)
-    if b1.button("Skanim i ri", icon=":material/search:", width="stretch", key="start_new"):
-        st.switch_page(PAGES["skano"])
-    if b2.button("Mbyll", icon=":material/close:", width="stretch", key="start_close"):
-        st.rerun()
+# ---------- Faqja e fillimit (si te ArcGIS Pro): shiriti majtas, "Fillo" me pllaka, "Skanimet e fundit" ----------
+START_CSS = """<style>
+.st-key-start_side{background:var(--st-secondary-background-color, rgba(127,127,127,.08));border-radius:14px;
+  padding:1.25rem 1rem;min-height:72vh}
+.st-key-start_side button{justify-content:flex-start}
+[class*="st-key-start_tile_"] button{height:7.2rem}
+[class*="st-key-start_tile_"] button span[data-has-shortcut]{flex-direction:column;gap:.55rem}
+[class*="st-key-start_tile_"] button [data-testid="stIconMaterial"]{font-size:2.3rem;color:var(--st-primary-color)}
+[class*="st-key-start_row_"]{border-radius:10px;padding:.15rem .5rem}
+[class*="st-key-start_row_"]:hover{background:var(--st-secondary-background-color, rgba(127,127,127,.1))}
+</style>"""
 
 
-def maybe_start_dialog():
-    """Një herë për seancë, kur programi hapet pa skanim të hapur dhe ka skanime të ruajtura."""
-    if ss.get("start_shown") or ss.get("records") is not None or os.environ.get("RENDITESI_NO_START"):
-        return
-    ss.start_shown = True
+def start_wanted():
+    """Faqja e fillimit del një herë për seancë, kur programi hapet pa skanim të hapur."""
+    return not (ss.get("start_done") or ss.get("records") is not None or os.environ.get("RENDITESI_NO_START"))
+
+
+def _scan_name(h):
+    """Emri i skanimit në listë: emrat e dosjeve (p.sh. 'Pictures · Telefoni'), ose disqet ('D: · E:')."""
+    names = [os.path.basename(d.rstrip("\\/")) or d.rstrip("\\/") for d in h.get("dosjet") or []]
+    return " · ".join(names[:3]) + (f" +{len(names) - 3}" if len(names) > 3 else "") or "Skanim"
+
+
+def _start_go(page=None, fn=None, *args):
+    ss.start_done = True
+    if fn:
+        fn(*args)
+    if page:
+        st.switch_page(PAGES[page])
+    st.rerun()
+
+
+def _new_from_folder():
+    p = pick_folder()
+    if p:
+        ss.sources = p
+        reset()
+
+
+def start_page():
+    """Ekrani i parë: majtas emri i programit dhe lidhjet, djathtas 'Fillo' (pllaka) dhe lista e skanimeve."""
+    st.html(START_CSS)
     hist = historiku.items()
-    if hist:
-        start_dialog(hist)
+    try:
+        import perditeso
+
+        ver = perditeso.local().get("versioni", "")
+    except Exception:
+        ver = ""
+    side, main = st.columns([1, 3.2], gap="large")
+    with side.container(key="start_side", gap="small"):
+        st.markdown("### :material/photo_library: Renditësi i Fotove")
+        st.caption(f"Versioni {ver}" if ver else "")
+        st.space("small")
+        if st.button("Skanim i ri", icon=":material/add_circle:", type="tertiary", key="start_new"):
+            _start_go("skano")
+        if st.button("Hap një dosje...", icon=":material/folder_open:", type="tertiary", key="start_pick",
+                     help="Zgjidh dosjen me foto dhe vazhdo te Skano"):
+            _start_go("skano", _new_from_folder)
+        if st.button("Pema e lidhjeve", icon=":material/account_tree:", type="tertiary", key="start_tree",
+                     help="Pema dhe personat janë të përbashkët për të gjitha skanimet"):
+            _start_go("pema")
+        st.space("large")
+        st.caption("Gjithçka punon në këtë kompjuter. Origjinalet nuk preken.")
+        if st.button("Vazhdo pa hapur asgjë", icon=":material/arrow_forward:", type="tertiary", key="start_close"):
+            _start_go("skano")
+
+    with main:
+        st.markdown("#### Fillo")
+        tiles = st.columns(4, gap="small")
+        spec = [("folder", "Zgjidh një dosje", ":material/create_new_folder:", "skano", _new_from_folder,
+                 "Zgjidh dosjen me foto, pastaj shtyp 'Skano dhe analizo'"),
+                ("pictures", "Fotot e mia", ":material/image:", "skano", None,
+                 "Dosja Pictures e këtij përdoruesi"),
+                ("pc", "Gjithë PC-ja", ":material/computer:", "skano", whole_pc,
+                 "Dosja jote e përdoruesit + disqet e tjera (D:, E:...)"),
+                ("tree", "Pema e lidhjeve", ":material/account_tree:", "pema", None,
+                 "Familja, shokët dhe kolegët, me fotot e tyre")]
+        for col, (k, label, icon, page, fn, hlp) in zip(tiles, spec):
+            if col.button(label, icon=icon, key=f"start_tile_{k}", width="stretch", help=hlp):
+                if k == "pictures":
+                    ss.sources = str(Path.home() / "Pictures")
+                    reset()
+                _start_go(page, fn)
+
+        st.space("small")
+        h1, h2 = st.columns([2, 1.4], vertical_alignment="bottom")
+        h1.markdown("#### Skanimet e fundit")
+        q = h2.text_input("Kërko", key="start_q", placeholder="Kërko te skanimet e fundit...",
+                          icon=":material/search:", label_visibility="collapsed")
+        if not hist:
+            st.info("Ende pa skanime të ruajtura. Fillo me një nga pllakat sipër: çdo skanim ruhet vetë dhe del këtu.",
+                    icon=":material/history:")
+            return
+        t = q.strip().casefold()
+        rows = [h for h in hist if not t or t in (_scan_name(h) + " " + " ".join(h.get("dosjet") or [])).casefold()]
+        if not rows:
+            st.caption("Asnjë skanim nuk përputhet me kërkimin.")
+        with st.container(border=True, gap=None):
+            for h in rows:
+                with st.container(key=f"start_row_{h['id']}"):
+                    c0, c1, c2, c3, c4 = st.columns([0.35, 4.2, 2.2, 1.1, 0.4], vertical_alignment="center",
+                                                    gap="small")
+                    c0.markdown(":material/photo_library:")
+                    c1.markdown(f"**{_scan_name(h)}**")
+                    c1.caption(" · ".join(d.replace("\\", "\\\\") for d in (h.get("dosjet") or [])[:4]))
+                    c2.caption(f"{h['koha']} · " + f"{h.get('foto', h.get('gjithsej', 0)):,} foto".replace(",", " ")
+                               + (f" · {h['video']} video" if h.get("video") else "")
+                               + (f" · {h['grupe']} grupe fytyrash" if h.get("grupe") else ""))
+                    if c3.button("Hape", icon=":material/folder_open:", key=f"start_open_{h['id']}", width="stretch",
+                                 type="primary" if h is hist[0] else "secondary",
+                                 on_click=open_scan, args=(h["id"],),
+                                 help="Rihap rezultatet e ruajtura, pa e lexuar diskun përsëri"):
+                        _start_go("skano")
+                    c4.button(":material/delete:", key=f"start_del_{h['id']}", type="tertiary",
+                              on_click=delete_scan, args=(h["id"],),
+                              help="Hiqe nga lista (fotot nuk preken)")
+        st.caption(f"Ruhen {historiku.KEEP} skanimet e fundit. Emrat, pema dhe personat e fshehur janë të "
+                   "përbashkët për të gjitha.")
 
 
 def delete_scan(sid):
