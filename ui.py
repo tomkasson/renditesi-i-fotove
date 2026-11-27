@@ -1804,6 +1804,48 @@ def _new_from_folder():
         reset()
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _update_check(nr, repo):
+    import perditeso
+
+    return perditeso.check()
+
+
+def _start_update():
+    """Përditësimi edhe te faqja e fillimit (si te Skano): 'Ka version të ri' + Përditëso, ose Kontrollo."""
+    try:
+        import perditeso
+
+        perditeso = fresh(perditeso)
+        v = perditeso.local()
+    except Exception:
+        return
+    if ss.get("update_msg"):
+        ok, msg = ss.pop("update_msg")
+        (st.success if ok else st.error)(msg + ("\n\n**Mbyll dritaren e Renditësit dhe hape përsëri** që të nisë "
+                                                "versioni i ri." if ok else ""), icon=":material/system_update:")
+        return
+    if not v.get("repo"):
+        return
+    try:
+        has, _, rem = _update_check(v.get("nr"), v.get("repo"))
+    except Exception:
+        has, rem = False, None
+    if has:
+        with st.container(border=True, gap="small"):
+            st.markdown(f":material/new_releases: **Ka version të ri:** {rem.get('versioni')}"
+                        + (f"  \n{rem['shenim']}" if rem.get("shenim") else ""))
+            if st.button("Përditëso", icon=":material/system_update:", type="primary", width="stretch",
+                         key="start_update", help="Merr vetëm kodin e ri; emrat, pema dhe fotot e tua nuk preken"):
+                with st.spinner("Po përditësoj..."):
+                    ss.update_msg = perditeso.apply()
+                _update_check.clear()
+                st.rerun()
+    elif st.button("Kontrollo për përditësime", icon=":material/refresh:", type="tertiary", key="start_update_check"):
+        _update_check.clear()
+        st.rerun()
+
+
 def start_page():
     """Ekrani i parë: majtas emri i programit dhe lidhjet, djathtas 'Fillo' (pllaka) dhe lista e skanimeve."""
     st.html(START_CSS)
@@ -1818,6 +1860,7 @@ def start_page():
     with side.container(key="start_side", gap="small"):
         st.markdown("### :material/photo_library: Renditësi i Fotove")
         st.caption(f"Versioni {ver}" if ver else "")
+        _start_update()
         st.space("small")
         if st.button("Skanim i ri", icon=":material/add_circle:", type="tertiary", key="start_new"):
             _start_go("skano")
