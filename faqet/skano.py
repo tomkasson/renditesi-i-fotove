@@ -1,4 +1,5 @@
-"""Faqja 1 · Skano: ku janë fotot, ku dalin, çfarë analizohet. Historiku i skanimeve rihapet me një klikim."""
+"""Faqja · Skano: ku janë fotot dhe çfarë analizohet. Projektet e ruajtura rihapen te faqja Projektet; dosja e
+daljes zgjidhet te Rendit."""
 import datetime as dt
 import os
 from collections import Counter
@@ -10,60 +11,17 @@ from ui import ss
 
 core, historiku, ai = ui.core, ui.historiku, ui.ai
 sources, out_dir, bad = ui.scan_context()
-hist = historiku.items()
+hist = historiku.items()  # për butonin kryesor: "Skano" është dytësor kur ka projekte
 
 ui.header("Skano fotot", "Analizon fotot një herë; pastaj i emërton dhe i rendit si të duash. "
           "Gjithçka punon në kompjuterin tënd, origjinalet nuk preken.", ":material/search:")
 
-# ----- versioni dhe përditësimet (vetëm kodi nga GitHub; të dhënat e tua nuk preken) -----
-try:
-    import perditeso
-
-    perditeso = ui.fresh(perditeso)
-except Exception:
-    perditeso = None
-
-
-@st.cache_data(ttl=3600, show_spinner=False)
-def _update_check(nr, repo):
-    return perditeso.check()
-
-
-if perditeso is not None:
-    _v = perditeso.local()
-    _has, _, _rem = _update_check(_v.get("nr"), _v.get("repo")) if _v.get("repo") else (False, _v, None)
-    if ss.get("update_msg"):
-        ok, msg = ss.pop("update_msg")
-        (st.success if ok else st.error)(msg + ("\n\n**Mbyll dritaren e Renditësit dhe hape përsëri** që të nisë "
-                                                "versioni i ri." if ok else ""), icon=":material/system_update:")
-    elif _has:
-        with st.container(border=True):
-            u1, u2 = st.columns([4, 1.3], vertical_alignment="center")
-            u1.markdown(f":material/new_releases: **Ka version të ri:** {_rem.get('versioni')} "
-                        f":gray[(ti ke {_v.get('versioni')})]" + (f"  \n{_rem['shenim']}" if _rem.get("shenim") else ""))
-            if u2.button("Përditëso", icon=":material/system_update:", type="primary", width="stretch",
-                         key="update_go", help="Merr vetëm kodin e ri; emrat, pema dhe fotot e tua nuk preken"):
-                with st.spinner("Po përditësoj..."):
-                    ss.update_msg = perditeso.apply()
-                _update_check.clear()
-                st.rerun()
-    vr = st.container(horizontal=True, vertical_alignment="center")
-    vr.caption(f":material/info: Versioni {_v.get('versioni')}" + ("" if _v.get("repo") else " · përditësimet nuk janë lidhur ende"))
-    if _v.get("repo") and vr.button("Kontrollo për përditësime", icon=":material/refresh:", type="tertiary",
-                                    key="update_check"):
-        _update_check.clear()
-        st.rerun()
-
-# ----- rihap menjëherë skanimin e fundit -----
+ui.update_box("skano", quiet=True)  # vetëm kur ka version të ri (versioni dhe kontrolli janë te Projektet)
 if hist and ss.records is None:
-    last = hist[0]
-    with st.container(border=True):
-        c1, c2 = st.columns([4, 1], vertical_alignment="center")
-        c1.markdown(f":material/bolt: **Skanimi i fundit** · {last['koha']} · {last['gjithsej']:,} skedarë".replace(",", " ")
-                    + f"  \n:gray[{' · '.join(last['dosjet'])}]")
-        c2.button("Hape menjëherë", icon=":material/folder_open:", type="primary", on_click=ui.open_scan,
-                  args=(last["id"],), width="stretch", key="hist_last",
-                  help="Rihap rezultatet e ruajtura, pa e lexuar diskun përsëri")
+    pr = st.container(horizontal=True, vertical_alignment="center")
+    pr.caption(f":material/history: Ke {len(hist)} projekte të ruajtura, që hapen menjëherë pa skanuar.")
+    if pr.button("Hap një projekt", icon=":material/folder_open:", type="tertiary", key="skano_to_projects"):
+        st.switch_page(ui.PAGES["projektet"])
 
 # ----- burimi dhe analiza -----
 left, right = st.columns([3, 2], gap="medium")
@@ -75,10 +33,6 @@ with left.container(border=True):
     c1.button("Shto dosje", icon=":material/create_new_folder:", on_click=ui.add_source, width="stretch")
     c2.button("Gjithë PC-ja", icon=":material/computer:", on_click=ui.whole_pc, width="stretch",
               help="Dosja jote e përdoruesit + disqet e tjera (D:, E:...). Dosjet e sistemit anashkalohen.")
-    st.markdown("**:material/drive_file_move: Ku të dalin të renditura?**")
-    o1, o2 = st.columns([3, 1])
-    o1.text_input("Dosja e re", key="out", label_visibility="collapsed", persist_state="session")
-    o2.button("Zgjidh", on_click=ui.pick_out, width="stretch")
     if bad:
         st.error("Këto dosje nuk ekzistojnë: " + ", ".join(bad), icon=":material/error:")
 
@@ -180,7 +134,7 @@ elif recs:
         m3.metric("Me vendndodhje", sum(1 for r in recs if r.get("vendi")))
         m4.metric("Të dyfishta", sum(1 for r in recs if r.get("dup_of")))
         if ss.get("scan_from_hist"):
-            st.caption(f":material/history: Skanim i hapur nga historiku ({ss.scan_from_hist['koha']}). Për fotot e "
+            st.caption(f":material/history: Projekt i hapur ({ss.scan_from_hist['koha']}). Për fotot e "
                        "shtuara pas tij, shtyp **Skano dhe analizo** (lexon vetëm skedarët e rinj ose të ndryshuar).")
         elif (ss.get("scan_report") or {}).get("lexuar") is not None:
             n_read = ss.scan_report["lexuar"]
@@ -207,20 +161,3 @@ elif recs:
         ui.next_step("Vazhdo: Rendit", "rendit")
 elif catalog:
     ui.next_step("Ri-rendit nga katalogu", "rendit", icon=":material/folder_copy:")
-
-# ----- historiku -----
-if hist:
-    with st.expander(f":material/history: Historiku i skanimeve ({len(hist)})"):
-        st.caption("Çdo skanim ruhet i plotë dhe rihapet menjëherë (fotot e shtuara pas tij nuk shihen: për to "
-                   "shtyp Skano, që tani lexon vetëm të rejat). Një skanim i ri i të njëjtave dosje zëvendëson "
-                   f"të vjetrin; mbahen {historiku.KEEP} më të fundit.")
-        for h in hist:
-            hc1, hc2, hc3 = st.columns([7, 2, 1], vertical_alignment="center")
-            now_open = ss.get("scan_id") == h["id"] and ss.records is not None
-            hc1.markdown(f"**{h['koha']}** · {h['gjithsej']} skedarë ({h['foto']} foto, {h['video']} video)"
-                         + (f" · {h['grupe']} grupe fytyrash" if h.get("grupe") else "")
-                         + (" · :green[i hapur]" if now_open else "") + f"  \n:gray[{' · '.join(h['dosjet'])}]")
-            hc2.button("Hap", icon=":material/folder_open:", key=f"hist_open_{h['id']}", on_click=ui.open_scan,
-                       args=(h["id"],), width="stretch", disabled=now_open)
-            hc3.button(":material/delete:", key=f"hist_del_{h['id']}", on_click=ui.delete_scan, args=(h["id"],),
-                       help=f"Hiqe nga historiku ({h.get('mb', '?')} MB). Fotot nuk preken.")

@@ -61,6 +61,9 @@ def save(records, groups, report, info):
                 video=sum(r["kind"] == "video" for r in records), grupe=len(groups or []),
                 mb=round(os.path.getsize(path) / 2 ** 20, 1))
     old = items()
+    prev = next((i for i in old if _same(i, info) and i.get("emri")), None)
+    if prev:  # i njëjti projekt i skanuar përsëri: mban emrin që i dha përdoruesi
+        info["emri"] = prev["emri"]
     keep = [info] + [i for i in old if not _same(i, info)]
     for i in keep[KEEP:] + [i for i in old if _same(i, info)]:
         delete_file(i["id"])
@@ -83,6 +86,15 @@ def delete_file(sid):
         os.remove(os.path.join(DIR, sid + ".pkl"))
     except OSError:
         pass
+
+
+def rename(sid, name):
+    """Emri që përdoruesi i jep projektit (p.sh. "PC i shtëpisë"); bosh = emri nga dosjet."""
+    data = items()
+    for i in data:
+        if i["id"] == sid:
+            i["emri"] = " ".join((name or "").split())
+    _write_index(data)
 
 
 def delete(sid):

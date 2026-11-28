@@ -1,8 +1,10 @@
-"""Faqja · Databaza: të gjithë personat në një vend.
+"""Pjesët e ish-faqes Databaza, tani brenda Personave (skedat "Tabela" dhe "Pa foto").
 
 Skeda "Me foto": personat që AI-ja gjeti në foto (tabelë + karta djathtas). Skeda "Pa foto": personat e shtuar me
 dorë (vetëm te pema, p.sh. gjyshërit). "Shto person" shton një person të ri (edhe me një lidhje te pema).
 """
+import time as _time
+
 import streamlit as st
 
 import ui
@@ -15,6 +17,8 @@ try:
     pema = ui.fresh(pema) if hasattr(ui, "fresh") else pema
 except Exception:  # pema mungon: vetëm skeda "Me foto"
     pema = None
+
+_LOADED = _time.time()  # app.py e rilexon kur ndryshon skedari
 
 SEX = {"—": "", "Mashkull": "m", "Femër": "f"}
 
@@ -62,7 +66,7 @@ def add_person_dialog():
         pema.save(d)
         for k in ("dbn_name", "dbn_sex", "dbn_lin", "dbn_vdk", "dbn_shen", "dbn_rel", "dbn_who"):
             ss.pop(k, None)
-        ss.dbp_sel, ss.db_tab_pa = clean, True
+        ss.dbp_sel, ss.pview = clean, ui.VIEW_NOPHOTO  # pas "Shto person": te skeda "Pa foto"
         st.toast(f"U shtua: {clean}", icon=":material/check_circle:")
         st.rerun()
 
@@ -167,59 +171,10 @@ def nophoto_tab(q):
                           on_click=delete_nophoto, args=(p,))
 
 
-# ---------------- faqja ----------------
-h1, h2 = st.columns([5, 1.4], vertical_alignment="bottom")
-with h1:
-    ui.header("Databaza e personave", "Të gjithë personat në një vend: me foto dhe pa foto. Kliko një rresht dhe "
-              "ndrysho gjithçka te karta djathtas.", ":material/table_rows:")
-if pema is not None and h2.button("Shto person", icon=":material/person_add:", type="primary", width="stretch",
-                                  key="db_add", help="Shto dikë të ri (edhe pa foto), me një lidhje te pema"):
-    add_person_dialog()
-
-q = st.text_input("Kërko", key="db_q", placeholder="Kërko emrin ose numrin e personit...", icon=":material/search:",
-                  label_visibility="collapsed")
-has_scan = bool(ss.get("records") and ss.get("groups"))
-n_nophoto = 0
-if pema is not None:
-    _d = pema.load()
-    n_nophoto = len({n for n in pema.in_tree(_d) if not n.startswith(pema.VIRTUAL)}
-                    - pema.face_names() - set(pema.load_index()))
-labels = [":material/photo_library: Me foto", ":material/person_off: Pa foto"]
-if ss.pop("db_tab_pa", False) or ss.get("db_tab_choice") not in labels:  # pas "Shto person": te "Pa foto"
-    ss.db_tab_choice = labels[1] if ("dbp_sel" in ss or not has_scan) else labels[0]
-s1, s2 = st.columns([2, 5], vertical_alignment="center")
-tab = s1.segmented_control("Skeda", labels, key="db_tab_choice", required=True, label_visibility="collapsed")
-s2.caption(f"**{n_nophoto}** persona pa foto (të shtuar me dorë, vetëm te pema)")
-
-if tab == labels[1]:
+def nophoto_count():
+    """Sa persona pa foto (të shtuar me dorë, vetëm te pema) ka: numri te skeda "Pa foto"."""
     if pema is None:
-        st.info("Pema nuk u ngarkua.")
-    else:
-        nophoto_tab(q)
-else:
-    if not ss.get("records"):
-        ui.no_scan_yet("Personat me foto dalin pasi të skanosh (me opsionin **Personat (AI)**), ose pasi të hapësh "
-                       "një skanim të ruajtur. Personat pa foto i sheh te skeda **Pa foto**.")
-        st.stop()
-    if not ss.get("groups"):
-        st.info("Ky skanim nuk ka persona.", icon=":material/face_retouching_off:")
-        st.stop()
-    persons = ui.visible(ui.prepare_people())  # pa të fshehurit
-    n_named = sum(1 for r in persons if ss.names.get(r, "").strip())
-    c2, c3 = st.columns([1.4, 3.6], vertical_alignment="center")
-    who = c2.segmented_control("Kush", ["Me emër", "Pa emër", "Të gjithë"], default="Të gjithë", key="db_who",
-                               required=True, label_visibility="collapsed")
-    c3.progress(n_named / max(1, len(persons)), text=f"**{n_named}** nga {len(persons)} kanë emër")
-
-    def keep(r):
-        name = ss.names.get(r, "").strip()
-        if (who == "Me emër" and not name) or (who == "Pa emër" and name):
-            return False
-        t = q.strip().casefold()
-        return not t or t in name.casefold() or t == str(r + 1)
-
-    pool = sorted(persons, key=lambda r: (not ss.names.get(r, "").strip(), persons.index(r)))
-    ui.person_db([r for r in pool if keep(r)])
-err = ss.pop("save_err", None)
-if err:
-    st.error(err, icon=":material/error:")
+        return 0
+    d = pema.load()
+    return len({n for n in pema.in_tree(d) if not n.startswith(pema.VIRTUAL)}
+               - pema.face_names() - set(pema.load_index()))

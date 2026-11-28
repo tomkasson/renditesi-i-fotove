@@ -77,7 +77,7 @@ def open_photo(p, folder=False):
             subprocess.Popen(f'explorer /select,"{os.path.normpath(p)}"')
         else:
             os.startfile(p)
-    st.toast(("📁 U hap dosja e " if folder else "🖼️ U hap ") + os.path.basename(p))
+    st.toast(("U hap dosja e " if folder else "U hap ") + os.path.basename(p), icon=":material/folder_open:" if folder else ":material/image:")
 
 
 def gallery(paths, who):
@@ -98,7 +98,7 @@ def gallery(paths, who):
             y = pema.photos(INDEX, who).get(p, "")
             items.append({"i": i, "src": data_uri(t), "cap": (f"{y} · " if y else "") + os.path.basename(p)})
     if len(items) < len(shown):
-        st.caption(f"⚠️ {len(shown) - len(items)} foto nuk u gjetën më (u zhvendosën ose u fshinë?).")
+        st.caption(f":material/warning: {len(shown) - len(items)} foto nuk u gjetën më (u zhvendosën ose u fshinë?).")
     res = kmp.gallery(data={"items": items}, key="pema_galeria", on_open_change=lambda: None,
                       on_folder_change=lambda: None)
     for kind in ("open", "folder"):
@@ -106,7 +106,7 @@ def gallery(paths, who):
         if i is not None and 0 <= int(i) < len(shown):
             open_photo(shown[int(i)], folder=kind == "folder")
     if n < len(paths):
-        st.button(f"⬇ Shfaq edhe {min(GAL_STEP, len(paths) - n)} ({n} nga {len(paths)})", key="pema_gal_more",
+        st.button(f"Shfaq edhe {min(GAL_STEP, len(paths) - n)} ({n} nga {len(paths)})", icon=":material/expand_more:", key="pema_gal_more",
                   on_click=lambda: ss.update(pema_gal_n=n + GAL_STEP), width="stretch")
 
 
@@ -268,7 +268,7 @@ def save_person(p, k="pema"):
     pema.set_person(d, p, gjinia=SEXES[ss[f"{k}_g_{p}"]], lindja=ss[f"{k}_lin_{p}"].strip(),
                     vdekja=ss[f"{k}_vdk_{p}"].strip(), kontakt=ss[f"{k}_kon_{p}"], shenim=ss[f"{k}_shen_{p}"].strip())
     pema.save(d)
-    _say("success", f"✔ U ruajt: {p}")
+    _say("success", f"U ruajt: {p}")
 
 
 def rename_cb(p, k="pema"):
@@ -284,7 +284,7 @@ def rename_cb(p, k="pema"):
         if ss.get(key) == p:
             ss[key] = new
     ss.pema_sel = [new if n == p else n for n in ss.get("pema_sel", [])]
-    _say("success", f"✔ {p} → {new}")
+    _say("success", f"{p} → {new}")
 
 
 def delete_person_cb(p):
@@ -295,7 +295,7 @@ def delete_person_cb(p):
         ss.pema_qendra = d["une"] or None
     ss.pema_sel = [n for n in ss.get("pema_sel", []) if n != p]
     ss.pema_close = True
-    _say("success", f"🗑 {p} u hoq nga pema")
+    _say("success", f"{p} u hoq nga pema")
 
 
 def person_form(p, k):
@@ -416,7 +416,7 @@ def delete_link_cb(lk):
     d = pema.load()
     pema.delete_link(d, lk)
     pema.save(d)
-    _say("success", "🗑 U hoq: " + pema.link_text(d, lk))
+    _say("success", "U hoq: " + pema.link_text(d, lk))
 
 
 def sug_add(a, b, lloji):
@@ -429,7 +429,7 @@ def sug_add(a, b, lloji):
         return
     d["persons"].setdefault(b, {})
     pema.save(d)
-    ss.pema_sug_msg = ("success", "✔ U shtua: " + pema.link_text(d, lk))
+    ss.pema_sug_msg = ("success", "U shtua: " + pema.link_text(d, lk))
 
 
 def sug_family(a, b):
@@ -441,7 +441,7 @@ def sug_no(a, b):
     d = pema.load()
     d["jo_sugjero"].append([a, b])
     pema.save(d)
-    ss.pema_sug_msg = ("info", f"🚫 {b} dhe {a} nuk do të sugjerohen më.")
+    ss.pema_sug_msg = ("info", f"{b} dhe {a} nuk do të sugjerohen më.")
 
 
 def show_msg(key="pema_msg"):
@@ -524,8 +524,17 @@ def open_menu(p):
     ss.pema_menu, ss.pema_menu_open = p, True
 
 
-# ----- shiriti lart: titulli · qendra · pamja · ndihma · shto -----
-h1, h2, h3, h4, h5 = st.columns([4.2, 2.4, 1.1, 0.6, 1.7], vertical_alignment="bottom")
+# ----- shiriti lart: titulli · qendra · pamja · sugjerime · menaxho · ndihma · shto -----
+sug = pema.suggestions(data, INDEX)
+if "pema_side" not in ss:  # pemë e re: sugjerimet hapen vetë
+    ss.pema_side = "sug" if sug and len(data["links"]) < 5 else None
+
+
+def _side(which):
+    ss.pema_side = None if ss.get("pema_side") == which else which
+
+
+h1, h2, h3, h3b, h3c, h4, h5 = st.columns([3.4, 2.1, 1.0, 1.4, 1.2, 0.55, 1.6], vertical_alignment="bottom")
 with h1:
     st.markdown("### :material/account_tree: Pema e lidhjeve")
     st.caption(f"{len(data['persons'])} persona · {len(data['links'])} lidhje · kliko një kartë për ta lidhur ose edituar")
@@ -536,137 +545,157 @@ with h3.popover("Pamja", icon=":material/tune:", width="stretch", help="Sa breza
     down = st.slider("Breza poshtë", 0, 6, 2, key="pema_poshte", help="1 = fëmijët, 2 = nipërit/mbesat")
     only = st.toggle("Vetëm me kontakt", key="pema_kontakt",
                      help="Fsheh të afërmit pa kontakt. Të parët e tu dhe ata që lidhin dikë me ty mbeten gjithmonë.")
+h3b.button(f"Sugjerime · {len(sug)}", icon=":material/lightbulb:", width="stretch", key="pema_side_sug",
+           type="primary" if ss.pema_side == "sug" else "secondary", on_click=_side, args=("sug",),
+           disabled=not sug, help="Persona që dalin shpesh bashkë në foto, por s'janë të lidhur në pemë")
+h3c.button("Menaxho", icon=":material/manage_accounts:", width="stretch", key="pema_side_man",
+           type="primary" if ss.pema_side == "man" else "secondary", on_click=_side, args=("man",),
+           help="Personat, të gjitha lidhjet, familjet e tjera")
 with h4.popover("", icon=":material/help:", width="stretch", help="Si funksionon?"):
     st.markdown(HELP_TEXT)
 h5.button("Shto lidhje", icon=":material/add_link:", type="primary", width="stretch", key="pema_add_top",
           on_click=open_add, kwargs={"y": center or une},
           help="Familje (edhe gjyshër, xhaxhallarë, kushërinj), shok, shkollë, punë.")
+side = ss.pema_side if (ss.pema_side != "sug" or sug) else None
+if side:
+    cv, pane = st.columns([2.6, 1.4], gap="medium")
+else:
+    cv, pane = st.container(), None
 
-# ----- pema -----
-lay = cached_layout(json.dumps(data, sort_keys=True, ensure_ascii=False), center, up, down, only, tuple(sorted(FACES)),
-                    getattr(pema, "_LOADED", 0))
-sel = [n for n in ss.get("pema_sel", []) if n in names]
-empty = len(lay["nodes"]) == 1
-if empty:
-    with st.container(border=True):
-        st.markdown(f"#### :material/waving_hand: Fillo pemën e {center}")
-        st.caption("Shto prindërit dhe vëllezërit/motrat. Gjyshërit, kushërinjtë dhe vjehrri dalin vetë më vonë, "
-                   "kur shton prindërit e prindërve, vëllezërit e tyre, partnerin.")
-        quick_row(center, "pema_q", primary=("Babai", "Nëna"))
-counts = {n: len(pema.photos(INDEX, n)) for n in lay["nodes"]}
-svg = pema.svg(lay, data, FACES, images=face_uris(lay["nodes"]), highlight=set(sel), counts=counts)
-res = kmp.tree(data={"svg": svg, "sig": hashlib.md5(svg.encode()).hexdigest(), "center": center,
-                     "w": lay["width"], "h": lay["height"]},
-               key="pema_pema", on_person_change=lambda: None)
-clicked = getattr(res, "person", None)
-if clicked and clicked in names:  # klikimi hap dritaren e personit (veprimet, editimi, lidhjet)
-    open_menu(clicked)
-    st.rerun()
-if not INDEX:
-    st.info("Fytyrat dhe fotot dalin këtu pasi të skanosh dhe të hapësh faqen **Personat** (aty ruhen vetë fotot e "
-            "personave me emër).", icon=":material/photo_library:")
-ss.pop("pema_close", None)  # vlen vetëm për dritaren e personit
-if ss.pop("pema_dialog", False):
-    ss.pop("pema_menu_open", None)
-    add_dialog()
-elif ss.pop("pema_menu_open", False):
-    person_dialog()
+with cv:
+    # ----- pema -----
+    lay = cached_layout(json.dumps(data, sort_keys=True, ensure_ascii=False), center, up, down, only, tuple(sorted(FACES)),
+                        getattr(pema, "_LOADED", 0))
+    sel = [n for n in ss.get("pema_sel", []) if n in names]
+    empty = len(lay["nodes"]) == 1
+    if empty:
+        with st.container(border=True):
+            st.markdown(f"#### :material/waving_hand: Fillo pemën e {center}")
+            st.caption("Shto prindërit dhe vëllezërit/motrat. Gjyshërit, kushërinjtë dhe vjehrri dalin vetë më vonë, "
+                       "kur shton prindërit e prindërve, vëllezërit e tyre, partnerin.")
+            quick_row(center, "pema_q", primary=("Babai", "Nëna"))
+    counts = {n: len(pema.photos(INDEX, n)) for n in lay["nodes"]}
+    svg = pema.svg(lay, data, FACES, images=face_uris(lay["nodes"]), highlight=set(sel), counts=counts)
+    res = kmp.tree(data={"svg": svg, "sig": hashlib.md5(svg.encode()).hexdigest(), "center": center,
+                         "w": lay["width"], "h": lay["height"]},
+                   key="pema_pema", on_person_change=lambda: None)
+    clicked = getattr(res, "person", None)
+    if clicked and clicked in names:  # klikimi hap dritaren e personit (veprimet, editimi, lidhjet)
+        open_menu(clicked)
+        st.rerun()
+    if not INDEX:
+        st.info("Fytyrat dhe fotot dalin këtu pasi të skanosh dhe të hapësh faqen **Personat** (aty ruhen vetë fotot e "
+                "personave me emër).", icon=":material/photo_library:")
+    ss.pop("pema_close", None)  # vlen vetëm për dritaren e personit
+    if ss.pop("pema_dialog", False):
+        ss.pop("pema_menu_open", None)
+        add_dialog()
+    elif ss.pop("pema_menu_open", False):
+        person_dialog()
 
-# ----- fotot e të zgjedhurve -----
-if sel:
-    with st.container(border=True):
-        g1, g2, g3 = st.columns([5, 1.4, 1], vertical_alignment="center")
-        if len(sel) == 1:
-            a = sel[0]
-            paths = sorted(pema.photos(INDEX, a), key=lambda p: (pema.photos(INDEX, a)[p] or "0000", p), reverse=True)
-            g1.markdown(f"#### :material/photo_library: {a} · {len(paths)} foto")
-        else:
-            a, b = sel
-            paths = pema.together(INDEX, sel)
-            yrs = pema.span(INDEX, a, paths)
-            g1.markdown(f"#### :material/photo_library: {a} & {b} · {len(paths)} foto bashkë" + (f" ({yrs})" if yrs else ""))
-        g2.button("Lidh / Edito", icon=":material/edit:", key="pema_sel_menu", on_click=open_menu, args=(sel[-1],),
-                  width="stretch")
-        g3.button("Mbyll", icon=":material/close:", key="pema_sel_x", on_click=lambda: ss.update(pema_sel=[]),
-                  width="stretch")
-        if len(sel) == 1:
-            comp = pema.companions(INDEX, a)
-            if comp:
-                cc = st.container(horizontal=True, vertical_alignment="center")
-                cc.caption("Del më shpesh me:")
-                for i, (o, k) in enumerate(comp):
-                    cc.button(f"{o} · {k}", icon=":material/group:", key=f"pema_comp_{i}", on_click=select_pair,
-                              args=(a, o), type="tertiary")
-        else:
-            kin = pema.kinship(data, a, b)
-            rel = [pema.link_text(data, lk) for lk in pema.linked(data, a, b)]
-            if kin:
-                st.caption(f"Për {a}: {b} është **{kin}**")
-            for t in rel:
-                st.caption(":material/link: " + t)
-            if not kin and not rel:
-                st.button(f"Shto një lidhje mes {a} dhe {b}", icon=":material/add_link:", key="pema_sel_add",
-                          on_click=open_add, kwargs={"x": b, "y": a})
-        gallery(paths, a)
+    # ----- fotot e të zgjedhurve -----
+    if sel:
+        with st.container(border=True):
+            g1, g2, g3 = st.columns([5, 1.4, 1], vertical_alignment="center")
+            if len(sel) == 1:
+                a = sel[0]
+                paths = sorted(pema.photos(INDEX, a), key=lambda p: (pema.photos(INDEX, a)[p] or "0000", p), reverse=True)
+                g1.markdown(f"#### :material/photo_library: {a} · {len(paths)} foto")
+            else:
+                a, b = sel
+                paths = pema.together(INDEX, sel)
+                yrs = pema.span(INDEX, a, paths)
+                g1.markdown(f"#### :material/photo_library: {a} & {b} · {len(paths)} foto bashkë" + (f" ({yrs})" if yrs else ""))
+            g2.button("Lidh / Edito", icon=":material/edit:", key="pema_sel_menu", on_click=open_menu, args=(sel[-1],),
+                      width="stretch")
+            g3.button("Mbyll", icon=":material/close:", key="pema_sel_x", on_click=lambda: ss.update(pema_sel=[]),
+                      width="stretch")
+            if len(sel) == 1:
+                comp = pema.companions(INDEX, a)
+                if comp:
+                    cc = st.container(horizontal=True, vertical_alignment="center")
+                    cc.caption("Del më shpesh me:")
+                    for i, (o, k) in enumerate(comp):
+                        cc.button(f"{o} · {k}", icon=":material/group:", key=f"pema_comp_{i}", on_click=select_pair,
+                                  args=(a, o), type="tertiary")
+            else:
+                kin = pema.kinship(data, a, b)
+                rel = [pema.link_text(data, lk) for lk in pema.linked(data, a, b)]
+                if kin:
+                    st.caption(f"Për {a}: {b} është **{kin}**")
+                for t in rel:
+                    st.caption(":material/link: " + t)
+                if not kin and not rel:
+                    st.button(f"Shto një lidhje mes {a} dhe {b}", icon=":material/add_link:", key="pema_sel_add",
+                              on_click=open_add, kwargs={"x": b, "y": a})
+            gallery(paths, a)
 
-# ----- sugjerimet nga fotot -----
-sug = pema.suggestions(data, INDEX)
-if sug:
-    with st.expander(f":material/auto_awesome: Sugjerime nga fotot · {len(sug)}", expanded=len(data["links"]) < 5):
+# ----- paneli anësor: sugjerimet nga fotot -----
+if side == "sug":
+    with pane.container(border=True):
+        p1, p2 = st.columns([5, 1], vertical_alignment="center")
+        p1.markdown(f"**:material/lightbulb: Sugjerime nga fotot · {len(sug)}**")
+        p2.button("", icon=":material/close:", key="pema_side_x1", type="tertiary", on_click=_side, args=("sug",))
         st.caption(f"Dalin bashkë në të paktën {pema.SUGJERO_MIN} foto, por nuk kanë ende lidhje te pema.")
         show_msg("pema_sug_msg")
         n_sug = ss.get("pema_sug_n", 6)
         for i, (a, b, k, yrs) in enumerate(sug[:n_sug]):
-            row = st.container(horizontal=True, vertical_alignment="center")
-            who = "ty" if a == une else f"**{a}**"
-            row.markdown(f"**{b}** del me {who} në **{k}** foto" + (f" · :gray[{yrs}]" if yrs else ""), width="stretch")
-            row.button("", icon=":material/visibility:", key=f"pema_sg_see_{i}", on_click=select_pair, args=(a, b),
-                       help="Shiko fotot bashkë")
-            row.button("Familje", icon=":material/family_restroom:", key=f"pema_sg_fa_{i}", on_click=sug_family,
-                       args=(a, b), help="Hap dritaren: zgjidh si e ka (babai, motra, kunati...)")
-            row.button("Shok", icon=":material/handshake:", key=f"pema_sg_sh_{i}", on_click=sug_add,
-                       args=(a, b, "shoqeri"))
-            row.button("Shkollë", icon=":material/school:", key=f"pema_sg_sk_{i}", on_click=sug_add,
-                       args=(a, b, "shkolla"))
-            row.button("Punë", icon=":material/work:", key=f"pema_sg_pu_{i}", on_click=sug_add, args=(a, b, "puna"))
-            row.button("", icon=":material/block:", key=f"pema_sg_no_{i}", on_click=sug_no, args=(a, b),
-                       help="Mos e sugjero më")
+            with st.container(border=True, gap="small"):
+                who = "ty" if a == une else f"**{a}**"
+                st.markdown(f"**{b}** del me {who} në **{k}** foto" + (f" · :gray[{yrs}]" if yrs else ""))
+                row = st.container(horizontal=True, vertical_alignment="center", gap="small")
+                row.button("", icon=":material/visibility:", key=f"pema_sg_see_{i}", on_click=select_pair,
+                           args=(a, b), help="Shiko fotot bashkë")
+                row.button("Familje", icon=":material/family_restroom:", key=f"pema_sg_fa_{i}", on_click=sug_family,
+                           args=(a, b), help="Hap dritaren: zgjidh si e ka (babai, motra, kunati...)")
+                row.button("Shok", icon=":material/handshake:", key=f"pema_sg_sh_{i}", on_click=sug_add,
+                           args=(a, b, "shoqeri"))
+                row.button("Shkollë", icon=":material/school:", key=f"pema_sg_sk_{i}", on_click=sug_add,
+                           args=(a, b, "shkolla"))
+                row.button("Punë", icon=":material/work:", key=f"pema_sg_pu_{i}", on_click=sug_add,
+                           args=(a, b, "puna"))
+                row.button("", icon=":material/block:", key=f"pema_sg_no_{i}", on_click=sug_no, args=(a, b),
+                           help="Mos e sugjero më")
         if n_sug < len(sug):
             st.button(f"Shfaq edhe ({n_sug} nga {len(sug)})", icon=":material/expand_more:", key="pema_sug_more",
                       on_click=lambda: ss.update(pema_sug_n=n_sug + 6), type="tertiary")
 
-# ----- menaxhimi: personat, lidhjet, familjet e tjera (të palosura) -----
-with st.expander(f":material/manage_accounts: Menaxho personat dhe lidhjet · {len(data['links'])} lidhje"):
-    others = [c for c in pema.other_families(data, center) if not set(c) <= set(lay["nodes"])]
-    if others:
-        oc = st.container(horizontal=True, vertical_alignment="center")
-        oc.caption("Familje që nuk lidhen (ende) me këtë pemë:")
-        for i, comp in enumerate(others[:8]):
-            oc.button(", ".join(comp[:3]) + (f" +{len(comp) - 3}" if len(comp) > 3 else ""),
-                      icon=":material/family_restroom:", key=f"pema_other_{i}", on_click=set_center, args=(comp[0],))
-    t2, t3 = st.tabs([":material/person: Personat", f":material/link: Të gjitha lidhjet ({len(data['links'])})"])
-    with t2:
-        p = st.selectbox("Personi", names, index=names.index(center) if center in names else None, key="pema_p")
-        if p:
-            st.caption(("Ka foto te Renditësi" if p in FACES else "Pa foto (i shtuar me dorë)")
-                       + (" · ti" if p == une else ""))
-            person_form(p, "pema")
-        show_msg()
-    with t3:
-        flt = st.text_input("Kërko", key="pema_flt", placeholder="emër, punë, shkollë...", icon=":material/search:")
-        links = [lk for lk in data["links"] if not flt or flt.casefold() in pema.link_text(data, lk).casefold()]
-        order = {"prind": 0, "partner": 1, "vella": 2, **{k: 3 + i for i, k in enumerate(pema.OTHER)}}
-        for lk in sorted(links, key=lambda lk: (order[lk["lloji"]], lk["a"].casefold(), lk["b"].casefold())):
-            c1, c0, c2 = st.columns([11, 2, 1], vertical_alignment="center")
-            c1.markdown(pema.link_text(data, lk))
-            c1.button("Ndrysho", icon=":material/edit:", key=f"pema_ed_{lkey(lk)}", type="tertiary",
-                      on_click=open_add, kwargs={"x": lk["a"], "y": lk["b"], "replace": lk})
-            nb = len(pema.together(INDEX, [lk["a"], lk["b"]]))
-            if nb:
-                c0.button(f"{nb} foto", icon=":material/photo_library:", key=f"pema_ph_{lkey(lk)}",
-                          on_click=select_pair, args=(lk["a"], lk["b"]), help="Fotot bashkë (shfaqen sipër)",
-                          width="stretch")
-            c2.button(":material/delete:", key=f"pema_del_{lkey(lk)}", on_click=delete_link_cb, args=(lk,),
-                      help="Hiqe këtë lidhje")
-        if not links:
-            st.caption("Asnjë lidhje.")
+# ----- paneli anësor: menaxhimi (personat, lidhjet, familjet e tjera) -----
+if side == "man":
+    with pane.container(border=True):
+        p1, p2 = st.columns([5, 1], vertical_alignment="center")
+        p1.markdown(f"**:material/manage_accounts: Menaxho · {len(data['links'])} lidhje**")
+        p2.button("", icon=":material/close:", key="pema_side_x2", type="tertiary", on_click=_side, args=("man",))
+        others = [c for c in pema.other_families(data, center) if not set(c) <= set(lay["nodes"])]
+        if others:
+            oc = st.container(horizontal=True, vertical_alignment="center")
+            oc.caption("Familje që nuk lidhen (ende) me këtë pemë:")
+            for i, comp in enumerate(others[:8]):
+                oc.button(", ".join(comp[:3]) + (f" +{len(comp) - 3}" if len(comp) > 3 else ""),
+                          icon=":material/family_restroom:", key=f"pema_other_{i}", on_click=set_center, args=(comp[0],))
+        t2, t3 = st.tabs([":material/person: Personat", f":material/link: Të gjitha lidhjet ({len(data['links'])})"])
+        with t2:
+            p = st.selectbox("Personi", names, index=names.index(center) if center in names else None, key="pema_p")
+            if p:
+                st.caption(("Ka foto te Renditësi" if p in FACES else "Pa foto (i shtuar me dorë)")
+                           + (" · ti" if p == une else ""))
+                person_form(p, "pema")
+            show_msg()
+        with t3:
+            flt = st.text_input("Kërko", key="pema_flt", placeholder="emër, punë, shkollë...", icon=":material/search:")
+            links = [lk for lk in data["links"] if not flt or flt.casefold() in pema.link_text(data, lk).casefold()]
+            order = {"prind": 0, "partner": 1, "vella": 2, **{k: 3 + i for i, k in enumerate(pema.OTHER)}}
+            for lk in sorted(links, key=lambda lk: (order[lk["lloji"]], lk["a"].casefold(), lk["b"].casefold())):
+                c1, c0, c2 = st.columns([11, 2, 1], vertical_alignment="center")
+                c1.markdown(pema.link_text(data, lk))
+                c1.button("Ndrysho", icon=":material/edit:", key=f"pema_ed_{lkey(lk)}", type="tertiary",
+                          on_click=open_add, kwargs={"x": lk["a"], "y": lk["b"], "replace": lk})
+                nb = len(pema.together(INDEX, [lk["a"], lk["b"]]))
+                if nb:
+                    c0.button(f"{nb} foto", icon=":material/photo_library:", key=f"pema_ph_{lkey(lk)}",
+                              on_click=select_pair, args=(lk["a"], lk["b"]), help="Fotot bashkë (shfaqen sipër)",
+                              width="stretch")
+                c2.button(":material/delete:", key=f"pema_del_{lkey(lk)}", on_click=delete_link_cb, args=(lk,),
+                          help="Hiqe këtë lidhje")
+            if not links:
+                st.caption("Asnjë lidhje.")

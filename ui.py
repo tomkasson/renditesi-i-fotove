@@ -487,8 +487,171 @@ def candidates(r, min_sim=SUGGEST_MIN):
     no = {x for pair in ss.nope if pair & set(mem) for x in pair}
     for q in {root(x) for x in no}:
         best[q] = -1
+    me = ss.names.get(root(r), "").strip().casefold()
+    if me:  # dy persona me emra të ndryshëm nuk sugjerohen kurrë për bashkim (një klik i gabuar i bashkon)
+        for q, n in ss.names.items():
+            if n.strip() and n.strip().casefold() != me and root(q) == q:
+                best[q] = -1
     idx = np.where(best >= min_sim)[0]
     return [(int(q), float(best[q])) for q in idx[np.argsort(-best[idx])]]
+
+
+# ---------- "Për t'u emërtuar": kujt i ngjan çdo person pa emër (fytyrë me fytyrë, me të gjitha fytyrat me emër) ----
+SUG_MIN = 0.55     # nën këtë nuk sugjerohet (te skanimi i përdoruesit: fytyrat e njëjta ≥0.67 në 90%, të ndryshmet ≤0.56)
+SUG_SURE = 0.65    # "shumë e sigurt"
+SUG_MARGIN = 0.05  # emri i parë duhet të jetë qartë më i ngjashëm se i dyti (vëllezër, fëmijë)
+
+
+def _faces_emb(r):
+    rows = []
+    for g in members(r):
+        rm = removed(g)
+        rows += [f["emb"] for x, f in ss.groups[g]["faces"] if x["path"] not in rm]
+    return np.asarray(rows, np.float32).reshape(-1, 128) if rows else np.zeros((0, 128), np.float32)
+
+
+def _sug_table(persons):
+    """{r: vektori i ngjashmërive me çdo emër} për personat pa emër; rillogaritet vetëm kur ndryshon lista e emrave."""
+    named = {r: ss.names[r].strip() for r in persons if ss.names.get(r, "").strip()}
+    sig = (id(ss.groups), tuple(sorted((r, n) for r, n in named.items())))
+    cache = ss.get("_sug_cache")
+    if cache and cache["sig"] == sig:
+        return cache
+    names = sorted(set(named.values()), key=str.casefold)
+    idx = {n: i for i, n in enumerate(names)}
+    E, L = [], []
+    for r, n in named.items():
+        e = _faces_emb(r)
+        E.append(e)
+        L += [idx[n]] * len(e)
+    E = np.concatenate(E) if E else np.zeros((0, 128), np.float32)
+    L = np.asarray(L, np.int64)
+    rows = {}
+    for r in persons:
+        if r in named:
+            continue
+        F = _faces_emb(r)
+        per = np.full(len(names), -1.0, np.float32)
+        if len(F) and len(E):
+            for i in range(0, len(F), 64):
+                m = (F[i:i + 64] @ E.T).max(0)
+                np.maximum.at(per, L, m)
+        rows[r] = per
+    cache = {"sig": sig, "names": names, "rows": rows,
+             "root_of": {n: r for r, n in named.items()}}
+    ss._sug_cache = cache
+    return cache
+
+
+def naming_queue(persons):
+    """[(r, q, emri, ngjashmëria)] për personat pa emër me një sugjerim të qartë, më i sigurti i pari."""
+    cache = _sug_table(persons)
+    names, root_of = cache["names"], cache["root_of"]
+    rejected = ai.load_rejected() if ai is not None else {}
+    out = []
+    for r in persons:
+        per = cache["rows"].get(r)
+        if per is None or ss.names.get(r, "").strip() or not len(per):
+            continue
+        per = per.copy()
+        for i, n in enumerate(names):  # "Jo" i dhënë më parë: ky emër nuk sugjerohet më
+            q = root_of.get(n)
+            if q is not None and frozenset((r, q)) in ss.nope:
+                per[i] = -1
+            elif n in rejected and len(rejected[n]):
+                c = part_centroid(r)
+                if float(np.max(np.asarray(rejected[n], np.float32) @ c)) >= ai.REJECT_SIM:
+                    per[i] = -1
+        order = np.argsort(-per)
+        b = order[0]
+        second = per[order[1]] if len(order) > 1 else -1
+        if per[b] >= SUG_MIN and per[b] - second >= SUG_MARGIN:
+            out.append((r, root_of[names[b]], names[b], float(per[b])))
+    out.sort(key=lambda x: -x[3])
+    return out
+
+
+def _sug_yes(r, q):
+    if root(r) == root(q):
+        return
+    merge(q, r)
+    q = root(q)
+    _drop_name_widgets(q)
+    persist(q)
+    st.toast(f"U shtua te {ss.names.get(q, '')}", icon=":material/check_circle:")
+
+
+def _sug_no(r, q, name):
+    ss.nope.add(frozenset((r, q)))
+    if ai is not None:
+        ai.reject(name, [part_centroid(g) for g in members(r)])  # mbahet mend edhe në skanimet e tjera
+
+
+def _sug_other(r, key):
+    ss.psel = {r}
+    _bulk_name(key)
+
+
+def _sug_all(items):
+    for r, q, _, _ in items:
+        if root(r) != root(q):
+            merge(q, r)
+    for q in {root(q) for _, q, _, _ in items}:
+        _drop_name_widgets(q)
+        persist(q)
+    st.toast(f"U pranuan {len(items)} sugjerime", icon=":material/done_all:")
+
+
+def naming_view(persons, queue):
+    """Radha e pyetjeve "Kush është ky?": fytyra pa emër, sugjerimi me fytyrat e tij, Po / Jo / Dikush tjetër."""
+    if not queue:
+        st.success("Asnjë sugjerim i qartë tani. Personat e tjerë pa emër i gjen te **Të gjithë** (filtri *Pa emër*).",
+                    icon=":material/check_circle:")
+        return
+    with st.container(border=True):
+        h1, h2, h3 = st.columns([4, 1.6, 2], vertical_alignment="center")
+        h1.caption("AI-ja i krahason me **të gjitha fytyrat** e personave që njeh. Më të sigurtat dalin të parat.")
+        thr = h2.select_slider("Pragu", [55, 60, 65, 70, 75, 80], value=70, key="sug_thr",
+                               format_func=lambda v: f"mbi {v}%", label_visibility="collapsed")
+        sure = [x for x in queue if x[3] * 100 >= thr]
+        h3.button(f"Prano të {len(sure)}-at mbi {thr}%", icon=":material/done_all:", type="primary",
+                  width="stretch", disabled=not sure, on_click=_sug_all, args=(sure,), key="sug_all",
+                  help="Bashkon të gjithë këta te personi i sugjeruar. Shiko listën më parë.")
+    n = min(ss.get("sug_n", 15), len(queue))
+    from concurrent.futures import ThreadPoolExecutor
+
+    cs = [cover(x[0]) for x in queue[:n]]  # gjendja e sesionit lexohet këtu; fijet vetëm vizatojnë pamjet
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        covers = list(ex.map(lambda c: ai.face_thumb(*c, size=160, square=True) if c else None, cs))
+    for (r, q, name, sim), t in zip(queue[:n], covers):
+        with st.container(border=True):
+            c0, c1, c2 = st.columns([1, 3.4, 3.2], vertical_alignment="center")
+            if t:
+                c0.image(t, width="stretch")
+            np_ = len(person_paths(r))
+            c1.markdown(f"### {sim * 100:.0f}%  \nduket si **{name}**")
+            c1.caption(f"{np_} foto" + (" · shumë e sigurt" if sim >= SUG_SURE else " · kontrolloje"))
+            strip = face_strip(person_faces(q), 6)
+            if strip:
+                c1.image(strip, width=34)
+            b = c2.container(horizontal=True, vertical_alignment="center", gap="small")
+            b.button(f"Po, është {name}", icon=":material/check:", type="primary", key=gk(f"sy_{r}"),
+                     on_click=_sug_yes, args=(r, q))
+            b.button("Jo", icon=":material/close:", key=gk(f"sn_{r}"), on_click=_sug_no, args=(r, q, name))
+            with b.popover("Dikush tjetër", icon=":material/person:"):
+                k = gk(f"so_{r}")
+                st.selectbox("Kush është?", list(target_options(exclude=[r])), index=None, key=k,
+                             accept_new_options=True, placeholder="Zgjidh ose shkruaj emrin...")
+                st.button("Cakto", icon=":material/check:", key=gk(f"sok_{r}"), type="primary",
+                          on_click=_sug_other, args=(r, k))
+                st.button("Nuk e njoh (fshihe)", icon=":material/visibility_off:", key=gk(f"sh_{r}"),
+                          on_click=_hide, args=(r,))
+            if b.button("Fotot", icon=":material/photo_library:", key=gk(f"sf_{r}"), type="tertiary"):
+                ss.dlg_n = DLG_N
+                show_all_dialog(r)
+    if n < len(queue):
+        st.button(f"Shfaq edhe {min(15, len(queue) - n)} ({n} nga {len(queue)})", icon=":material/expand_more:",
+                  on_click=lambda: ss.update(sug_n=n + 15), width="stretch", key="sug_more")
 
 
 def part_centroid(g):
@@ -611,7 +774,7 @@ def _merge_picked(r, cands):
             ss.nope.add(frozenset((r, q)))
     if k:
         persist(r)
-        ss.merged_msg = (f"🔗 U bashkuan {k} grupe: tani {plabel(root(r))} ka {len(person_paths(root(r)))} foto. "
+        ss.merged_msg = (f"U bashkuan {k} grupe: tani {plabel(root(r))} ka {len(person_paths(root(r)))} foto. "
                          "Lista më poshtë u rifreskua me personin e bashkuar; mund të ketë edhe të tjerë.")
 
 
@@ -1005,21 +1168,21 @@ def _more_inbox():
     ss.inbox_n = ss.get("inbox_n", 48) + 48
 
 
-@st.dialog("🧺 Fotot pa vend", width="large", on_dismiss="rerun")
+@st.dialog("Fotot pa vend", width="large", on_dismiss="rerun")
 def inbox_dialog():
     ensure_people_state()
     items = homeless()
     if not items:
-        st.success("Nuk ka më foto pa vend. 🎉")
+        st.success("Nuk ka më foto pa vend.", icon=":material/check_circle:")
     else:
-        st.caption(f"**{len(items)} fytyra** që i hoqe nga një person (❌ Jo ky, ose pa ✔ te ➕). AI-ja i krahason me "
+        st.caption(f"**{len(items)} fytyra** që i hoqe nga një person (Jo ky, ose pa shenjë te Gjej). AI-ja i krahason me "
                    "personat e tjerë dhe propozon kujt mund t'i përkasin; vendos ti. Deri atëherë shkojnë te "
                    "'Të tjerë'.")
         n = min(ss.get("inbox_n", 48), len(items))
         fix_rows(items[:n], "inbox")
         if n < len(items):
             st.button(f"Shfaq edhe {min(48, len(items) - n)} ({n} nga {len(items)})", icon=":material/expand_more:", on_click=_more_inbox, width="stretch")
-    if st.button("✔ Mbaro", type="primary", width="stretch", key="inbox_done"):
+    if st.button("Mbaro", icon=":material/check:", type="primary", width="stretch", key="inbox_done"):
         st.rerun()
 
 
@@ -1036,7 +1199,7 @@ def export_person(r):
     st.switch_page(PAGES["rendit"])
 
 
-@st.dialog("👀 Të gjitha fotot", width="large", on_dismiss="rerun")
+@st.dialog("Të gjitha fotot", width="large", on_dismiss="rerun")
 def show_all_dialog(r):
     ensure_people_state()
     r = root(r)
@@ -1044,14 +1207,14 @@ def show_all_dialog(r):
     faces = person_faces(r, mix=False)  # pa ato të hequra; bashkë me ato të dhëna me ➡
     paths = list(dict.fromkeys(x[0]["path"] for x in faces))
     gone = [(g, p) for g in sorted(mem) for p in sorted(removed(g)) if face_of(g, p)]
-    st.markdown(f"**{plabel(r)}** · {len(paths)} foto" + (f" · ❌ {len(gone)} të hequra" if gone else "")
-                + (f" · 🧩 nga {len(mem)} grupe" if len(mem) > 1 else ""))
-    st.caption("Shëno **❌ Jo ky** te fotot ku NUK është ky person: fotoja del menjëherë nga lista dhe shkon te "
-               "**🧺 Fotot pa vend**, ku AI-ja propozon kujt mund t'i përkasë.")
-    view = st.radio("Pamja", ["🙂 Vetëm fytyra (e prerë)", "🖼️ Foto e plotë (pa prerje)"],
+    st.markdown(f"**{plabel(r)}** · {len(paths)} foto" + (f" · :material/close: {len(gone)} të hequra" if gone else "")
+                + (f" · :material/extension: nga {len(mem)} grupe" if len(mem) > 1 else ""))
+    st.caption("Shëno **Jo ky** te fotot ku NUK është ky person: fotoja del menjëherë nga lista dhe shkon te "
+               "**Fotot pa vend**, ku AI-ja propozon kujt mund t'i përkasë.")
+    view = st.radio("Pamja", [":material/face: Vetëm fytyra (e prerë)", ":material/image: Foto e plotë (pa prerje)"],
                     horizontal=True, key="dlg_view", label_visibility="collapsed")
     n = min(ss.get("dlg_n", DLG_N), len(paths))
-    faces_view = view.startswith("🙂")
+    faces_view = "face" in view
     with st.spinner("Po përgatis fotot..."):
         items = face_items(faces, n) if faces_view else photo_items(paths[:n])
     k = 6 if faces_view else 4
@@ -1065,32 +1228,32 @@ def show_all_dialog(r):
             if key not in ss:
                 ss[key] = False
             row = st.container(horizontal=True, gap="small", vertical_alignment="center")
-            row.checkbox("❌ Jo ky", key=key, on_change=_mark_not, args=(r, p))
+            row.checkbox("Jo ky", key=key, on_change=_mark_not, args=(r, p))
             pk = _fkey("open", r, p)
             row.button(":material/open_in_new:", key=pk, on_click=open_photo, args=(p,), help=f"Hap foton: {p}")
             row.button(":material/folder_open:", key=pk + "_d", on_click=open_photo, args=(p, True),
                        help="Hap dosjen me këtë foto të zgjedhur")
     b1, b2, b3 = st.columns(3)
     if n < len(paths):
-        b1.button(f"⬇ Shfaq edhe {min(DLG_N, len(paths) - n)} ({n} nga {len(paths)})", on_click=_more, width="stretch")
+        b1.button(f"Shfaq edhe {min(DLG_N, len(paths) - n)} ({n} nga {len(paths)})", icon=":material/expand_more:", on_click=_more, width="stretch")
     if b2.button("Eksporto fotot", icon=":material/ios_share:", width="stretch", key=f"dlg_export_{r}",
                  help=f"Kopjo vetëm fotot e {plabel(r)} në një dosje (te faqja Rendit)"):
         export_person(r)
-    if b3.button("✔ Mbaro", type="primary", width="stretch"):
+    if b3.button("Mbaro", icon=":material/check:", type="primary", width="stretch"):
         st.rerun()
     if gone:
-        with st.expander(f"❌ Të hequrat nga {plabel(r)} ({len(gone)})"):
-            st.caption("**↩ Ktheje** nëse gabove. Ose trego kujt i përket: AI-ja propozon personat më të ngjashëm.")
+        with st.expander(f":material/close: Të hequrat nga {plabel(r)} ({len(gone)})"):
+            st.caption("**Ktheje** nëse gabove. Ose trego kujt i përket: AI-ja propozon personat më të ngjashëm.")
             fix_rows(gone[:60], f"gone_{r}")
             if len(gone) > 60:
-                st.caption(f"... dhe {len(gone) - 60} të tjera te 🧺 Fotot pa vend.")
+                st.caption(f"... dhe {len(gone) - 60} të tjera te Fotot pa vend.")
 
 
 def _reset_find():
     ss.find_open = None
 
 
-@st.dialog("➕ Gjej fotot e tjera të këtij personi", width="large", on_dismiss=_reset_find)
+@st.dialog("Gjej fotot e tjera të këtij personi", width="large", on_dismiss=_reset_find)
 def find_dialog(r):
     ensure_people_state()
     r = root(r)  # pas një bashkimi kryesor mund të jetë bërë grupi tjetër
@@ -1108,15 +1271,15 @@ def find_dialog(r):
     st.image(face_strip(person_faces(r), 10), width=64)
     if not cands:
         st.info("Nuk ka grupe të tjera që i ngjajnë këtij personi.")
-        if st.button("✔ Mbaro", type="primary", width="stretch"):
+        if st.button("Mbaro", icon=":material/check:", type="primary", width="stretch"):
             st.rerun()
         return
     strong = sum(s >= AUTO_PICK for _, s in cands)
     st.caption(f"Këto {len(cands)} grupe i ngjajnë këtij personi, më të ngjashmit sipër. "
                + (f"{strong} mbi {int(AUTO_PICK * 100)}% janë shënuar vetë; hiq shenjën nga ato që NUK janë ky person. "
                   if strong else "Shëno ato që janë ky person. ")
-               + "Me **🔍 Hap** e shikon grupin foto për foto dhe zgjedh vetëm ato ku është ky person. "
-               + "Pastaj shtyp **🔗 Bashko**: fotot e tyre shkojnë te ky person.")
+               + "Me **Hap** e shikon grupin foto për foto dhe zgjedh vetëm ato ku është ky person. "
+               + "Pastaj shtyp **Bashko**: fotot e tyre shkojnë te ky person.")
     n = min(ss.get("find_n", 25), len(cands))
     shown = cands[:n]
     picks, picked = ss.setdefault("picks", {}), 0
@@ -1130,17 +1293,17 @@ def find_dialog(r):
             picked += on
             qp = person_paths(q)
             d = desel(r, q) & qp
-            c1.caption(f"{plabel(q)} · " + (f"✔ {len(qp) - len(d)} nga {len(qp)} foto" if d else f"{len(qp)} foto"))
-            c1.button("🔍 Hap", key=gk(f"open_{r}_{q}"), on_click=_open_detail, args=(q,),
+            c1.caption(f"{plabel(q)} · " + (f"{len(qp) - len(d)} nga {len(qp)} foto të zgjedhura" if d else f"{len(qp)} foto"))
+            c1.button("Hap", icon=":material/search:", key=gk(f"open_{r}_{q}"), on_click=_open_detail, args=(q,),
                       help="Shiko të gjitha fotot e këtij grupi dhe zgjidh vetëm ato ku është ky person")
             c2.image(face_strip([x for x in person_faces(q) if x[0]["path"] not in d], 8), width=56)
     b1, b2, b3 = st.columns(3)
     if n < len(cands):
-        b1.button(f"⬇ Shfaq edhe 25 ({n} nga {len(cands)})", width="stretch",
+        b1.button(f"Shfaq edhe 25 ({n} nga {len(cands)})", icon=":material/expand_more:", width="stretch",
                   on_click=lambda: ss.update(find_n=ss.get("find_n", 25) + 25))
-    b2.button(f"🔗 Bashko {picked} të zgjedhurit", type="primary", width="stretch", disabled=not picked,
+    b2.button(f"Bashko {picked} të zgjedhurit", icon=":material/link:", type="primary", width="stretch", disabled=not picked,
               on_click=_merge_picked, args=(r, shown))
-    if b3.button("✔ Mbaro", width="stretch"):
+    if b3.button("Mbaro", icon=":material/check:", width="stretch"):
         st.rerun()
 
 
@@ -1150,18 +1313,18 @@ def _find_detail(r, q, s):
     faces = person_faces(q, mix=False)
     paths = list(dict.fromkeys(x[0]["path"] for x in faces))
     k = sum(p not in d for p in paths)
-    st.markdown(f"🔍 **{plabel(q)}** · {len(paths)} foto · {int(s * 100)}% i ngjashëm me **{plabel(r)}**")
+    st.markdown(f":material/search: **{plabel(q)}** · {len(paths)} foto · {int(s * 100)}% i ngjashëm me **{plabel(r)}**")
     st.caption(f"Kështu duket {plabel(r)}:")
     st.image(face_strip(person_faces(r), 10), width=48)
-    st.caption(f"Lër me ✔ vetëm fotot ku është **{plabel(r)}**. Fotot pa ✔ nuk bashkohen me të: shkojnë te "
-               "**🧺 Fotot pa vend**, ku AI-ja propozon kujt mund t'i përkasin.")
+    st.caption(f"Lër të shënuara vetëm fotot ku është **{plabel(r)}**. Fotot pa shenjë nuk bashkohen me të: shkojnë te "
+               "**Fotot pa vend**, ku AI-ja propozon kujt mund t'i përkasin.")
     a1, a2, a3 = st.columns([1, 1, 2], vertical_alignment="center")
-    a1.button("✔ Të gjitha", on_click=_sel_all, args=(r, q, paths, True), width="stretch")
-    a2.button("✖ Asnjë", on_click=_sel_all, args=(r, q, paths, False), width="stretch")
-    view = a3.radio("Pamja", ["🙂 Fytyra", "🖼️ Foto e plotë"], horizontal=True, key="find_view",
+    a1.button("Të gjitha", icon=":material/done_all:", on_click=_sel_all, args=(r, q, paths, True), width="stretch")
+    a2.button("Asnjë", icon=":material/remove_done:", on_click=_sel_all, args=(r, q, paths, False), width="stretch")
+    view = a3.radio("Pamja", [":material/face: Fytyra", ":material/image: Foto e plotë"], horizontal=True, key="find_view",
                     label_visibility="collapsed")
     n = min(ss.get("fd_n", 60), len(paths))
-    faces_view = view.startswith("🙂")
+    faces_view = "face" in view
     with st.spinner("Po përgatis fotot..."):
         items = face_items(faces, n) if faces_view else photo_items(paths[:n])
     kc = 6 if faces_view else 4
@@ -1172,32 +1335,32 @@ def _find_detail(r, q, s):
             key = _sel_key(r, q, p)
             if key not in ss:
                 ss[key] = p not in d
-            st.checkbox("✔ Ky", key=key, on_change=_toggle_sel, args=(r, q, p))
+            st.checkbox("Ky është", key=key, on_change=_toggle_sel, args=(r, q, p))
     if n < len(paths):
-        st.button(f"⬇ Shfaq edhe 60 ({n} nga {len(paths)})", width="stretch",
+        st.button(f"Shfaq edhe 60 ({n} nga {len(paths)})", icon=":material/expand_more:", width="stretch",
                   on_click=lambda: ss.update(fd_n=ss.get("fd_n", 60) + 60))
     b1, b2 = st.columns(2)
-    b1.button(f"⬅ Kthehu te lista ({k} nga {len(paths)} të zgjedhura)", on_click=_close_detail, args=(r, q, k),
+    b1.button(f"Kthehu te lista ({k} nga {len(paths)} të zgjedhura)", icon=":material/arrow_back:", on_click=_close_detail, args=(r, q, k),
               width="stretch")
-    b2.button(f"🔗 Bashko {k} foto tani", type="primary", disabled=not k, on_click=_merge_one, args=(r, q, s),
+    b2.button(f"Bashko {k} foto tani", icon=":material/link:", type="primary", disabled=not k, on_click=_merge_one, args=(r, q, s),
               width="stretch")
 
 
-@st.dialog("🧩 Nga cilat grupe përbëhet", width="large", on_dismiss="rerun")
+@st.dialog("Nga cilat grupe përbëhet", width="large", on_dismiss="rerun")
 def parts_dialog(r):
     ensure_people_state()
     r = root(r)
     mem = sorted(members(r), key=lambda g: -len(ss.gpaths[g]))
     st.markdown(f"**{plabel(r)}** · {len(person_paths(r))} foto nga {len(mem)} grupe")
-    st.caption("Nëse një grup NUK është ky person, shtyp **✂️ Ndaj**: ai bëhet përsëri person më vete.")
+    st.caption("Nëse një grup NUK është ky person, shtyp **Ndaj**: ai bëhet përsëri person më vete.")
     for g in mem:
         with st.container(border=True):
             c1, c2 = st.columns([1, 4], vertical_alignment="center")
             c1.caption(f"Grupi {g + 1} · {len(ss.gpaths[g] - removed(g))} foto" + (" · kryesori" if g == r else ""))
             if g != r:
-                c1.button("✂️ Ndaj", key=gk(f"split_{r}_{g}"), on_click=_split, args=(r, g))
+                c1.button("Ndaj", icon=":material/content_cut:", key=gk(f"split_{r}_{g}"), on_click=_split, args=(r, g))
             c2.image(face_strip([x for x in ss.groups[g]["faces"] if x[0]["path"] not in removed(g)], 8), width=56)
-    if st.button("✔ Mbaro", type="primary", width="stretch"):
+    if st.button("Mbaro", icon=":material/check:", type="primary", width="stretch"):
         st.rerun()
 
 
@@ -1383,8 +1546,7 @@ def person_grid(tiles):
             with col.container(border=True, gap="small"):
                 sk = gk(f"psel_{r}")
                 ss[sk] = r in ss.setdefault("psel", set())
-                st.checkbox("Zgjidh", key=sk, on_change=_toggle_psel, args=(r,),
-                            help="Zgjidh disa karta, pastaj sipër: 'Ky është...', 'Bashkoji' ose 'Fshihi'")
+                st.checkbox("Zgjidh", key=sk, on_change=_toggle_psel, args=(r,))
                 if t:
                     st.image(t, width="stretch")
                 key = gk(f"tname_{r}")
@@ -1400,30 +1562,35 @@ def person_grid(tiles):
                 strong = sum(s >= AUTO_PICK for _, s in cands)
                 if strip:  # fytyrat e tjera: shihet pa e hapur nëse janë të gjitha të të njëjtit person
                     st.image(strip, width=24)
-                st.caption(f"{n_paths} foto" + (f" · {len(mem)} pjesë" if len(mem) > 1 else "")
-                           + (" · :orange[jashtë]" if r in ss.excl else ""))
-                # 3 ikona në një rresht pa korniza: te kolonat e ngushta (3 × ~40 px) ikonat priteshin
-                bar = st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center",
-                                   gap=None)
-                if bar.button(":material/photo_library:", key=gk(f"tall_{r}"), type="tertiary",
+                st.caption(f"{n_paths:,} foto".replace(",", " ") + (" · :orange[pa dosje]" if r in ss.excl else ""))
+                # "Fotot" me tekst + menuja ⋯ me të gjitha veprimet e tjera, gjithmonë në të njëjtin vend
+                bar = st.container(horizontal=True, vertical_alignment="center", gap="small")
+                if bar.button("Fotot", icon=":material/photo_library:", key=gk(f"tall_{r}"), type="tertiary",
                               help=f"Shiko të gjitha {n_paths} fotot (dhe hiq ato që s'janë ky person)"):
                     ss.dlg_n = DLG_N
                     show_all_dialog(r)
-                if bar.button(":material/person_search:" + (f" {strong}" if strong else ""), key=gk(f"tfind_{r}"),
-                              disabled=not cands, type="primary" if strong else "tertiary",
-                              help=(f"Gjej të tjera: {strong} grupe ngjajnë mbi {int(AUTO_PICK * 100)}% (me shumë "
-                                    "gjasë po ky person)" if strong
-                                    else f"Gjej të tjera: {len(cands)} grupe ngjajnë pak" if cands
-                                    else "Asnjë grup tjetër nuk i ngjan")):
-                    ss.find_n = 25
-                    find_dialog(r)
-                if named and bar.button(":material/ios_share:", key=gk(f"texp_{r}"), type="tertiary",
-                                        help=f"Eksporto vetëm fotot e {named} (hap Rendit me këtë person)"):
-                    export_person(r)
-                if not named:
-                    bar.button(":material/visibility_off:", key=gk(f"thide_{r}"), type="tertiary", on_click=_hide,
-                               args=(r,), help="Nuk e njoh / s'më duhet: fshihe këtu dhe në skanimet e tjera. "
-                                               "Fotot e tij shkojnë te 'Të tjerë'. Kthehet nga 'Të fshehur' poshtë.")
+                with bar.popover("", icon=":material/more_horiz:", help="Më shumë: gjej, pjesët, eksporto, pema"):
+                    if st.button("Gjej të ngjashëm" + (f" ({strong} shumë të ngjashëm)" if strong else ""),
+                                 icon=":material/person_search:", key=gk(f"tfind_{r}"), disabled=not cands,
+                                 type="tertiary"):
+                        ss.find_n = 25
+                        find_dialog(r)
+                    if len(mem) > 1 and st.button(f"Grupet e bashkuara ({len(mem)})", icon=":material/extension:",
+                                                  key=gk(f"tparts_{r}"), type="tertiary",
+                                                  help="Shiko dhe ndaj grupet që u bashkuan te ky person"):
+                        parts_dialog(r)
+                    if st.button("Eksporto fotot", icon=":material/ios_share:", key=gk(f"texp_{r}"), type="tertiary",
+                                 help="Kopjo vetëm fotot e këtij personi (te Rendit)"):
+                        export_person(r)
+                    if named and st.button("Shiko te Pema", icon=":material/account_tree:", key=gk(f"ttree_{r}"),
+                                           type="tertiary"):
+                        ss.pema_qendra, ss.pema_menu, ss.pema_menu_open = named, named, True
+                        st.switch_page(PAGES["pema"])
+                    if not named:
+                        st.button("Nuk e njoh (fshihe)", icon=":material/visibility_off:", key=gk(f"thide_{r}"),
+                                  type="tertiary", on_click=_hide, args=(r,),
+                                  help="Fshihe këtu dhe në skanimet e tjera. Fotot e tij shkojnë te 'Të tjerë'. "
+                                       "Kthehet nga 'Të fshehur' poshtë.")
     if n < len(tiles):
         st.button(f"Shfaq edhe {min(63, len(tiles) - n)} ({n} nga {len(tiles)})", icon=":material/expand_more:",
                   on_click=lambda: ss.update(grid_n=n + 63), width="stretch")
@@ -1558,13 +1725,13 @@ def person_panel(r):
                   help="Fotot e tij kopjohen te dosja e tij. Të hequrit shkojnë te 'Të tjerë'.")
         faces = face_strip(person_faces(r), 12)
         if faces:  # fytyrat (katrore, nga pjesë të ndryshme): shihet menjëherë nëse ka dikë tjetër brenda
-            st.caption("Fytyrat e tij/saj · nëse sheh dikë tjetër: **Pjesët** → ✂️ ose **Fotot** → ❌")
+            st.caption("Fytyrat e tij/saj · nëse sheh dikë tjetër: **Pjesët** → Ndaj ose **Fotot** → Jo ky")
             st.image(faces, width=52)
         cands = candidates(r)
         strong = sum(s >= AUTO_PICK for _, s in cands)
         b1, b2, b3 = st.columns(3)
         if b1.button(f"Fotot ({len(paths)})", icon=":material/photo_library:", key=gk(f"dball_{r}"),
-                     width="stretch", help="Të gjitha fotot; ❌ heq ato që nuk janë ky person"):
+                     width="stretch", help="Të gjitha fotot; Jo ky heq ato që nuk janë ky person"):
             ss.dlg_n = DLG_N
             show_all_dialog(r)
         if b2.button("Gjej" + (f" ({strong})" if strong else ""), icon=":material/person_search:",
@@ -1573,7 +1740,7 @@ def person_panel(r):
             ss.find_n = 25
             find_dialog(r)
         if b3.button(f"Pjesët ({len(mem)})", icon=":material/extension:", key=gk(f"dbparts_{r}"), width="stretch",
-                     disabled=len(mem) < 2, help="Grupet që përbëjnë këtë person; ✂️ ndaj një pjesë të gabuar"):
+                     disabled=len(mem) < 2, help="Grupet që përbëjnë këtë person; ndaj një pjesë të gabuar"):
             parts_dialog(r)
         for q, s in cands[:2]:  # sugjerimet më të forta, direkt këtu
             q1, q2, q3, q4 = st.columns([0.7, 5, 1, 1], vertical_alignment="center")
@@ -1622,8 +1789,9 @@ def person_panel(r):
                           on_click=ai.forget_name, args=(name,))
 
 
-VIEW_GRID, VIEW_DB, VIEW_CARDS = (":material/grid_view: Rrjeta", ":material/table_rows: Databaza",
-                                  ":material/view_agenda: Me detaje")
+# skedat e faqes Personat (vlerat ruhen te ss.pview)
+VIEW_SUG, VIEW_GRID, VIEW_DB, VIEW_NOPHOTO = "sug", "grid", "tabela", "pafoto"
+VIEW_CARDS = "karta"  # pamja e vjetër "Me detaje": nuk del më si skedë (veprimet e saj janë te Tabela dhe menuja ⋯)
 
 # ---------- Videot ----------
 V_OWN, V_WITH, V_NONE = "Dosje më vete: Videot → Viti → Muaji", "Bashkë me fotot", "Mos i kopjo"
@@ -1663,7 +1831,7 @@ def _dur(s):
     return f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
 
 
-@st.dialog("🎬 Zgjidh videot", width="large", on_dismiss="rerun")
+@st.dialog("Zgjidh videot", width="large", on_dismiss="rerun")
 def videos_dialog(vids):
     off = ss.setdefault("video_off", set())
     years = sorted({_vyear(r) for r in vids}, reverse=True)
@@ -1672,11 +1840,11 @@ def videos_dialog(vids):
     sel = sorted((r for r in vids if y.startswith("Të gjitha") or _vyear(r) == y),
                  key=lambda r: r.get("data") or "", reverse=True)
     paths = [r["shtegu"] for r in sel]
-    f2.button("✔ Të gjitha", on_click=_vid_all, args=(paths, True), width="stretch")
-    f3.button("✖ Asnjë", on_click=_vid_all, args=(paths, False), width="stretch")
+    f2.button("Të gjitha", icon=":material/done_all:", on_click=_vid_all, args=(paths, True), width="stretch")
+    f3.button("Asnjë", icon=":material/remove_done:", on_click=_vid_all, args=(paths, False), width="stretch")
     n_on = sum(r["shtegu"] not in off for r in vids)
-    st.caption(f"**{n_on} nga {len(vids)} video** do të kopjohen. Hiq ✔ nga ato që nuk i do; "
-               "**▶** e hap videon me programin tënd.")
+    st.caption(f"**{n_on} nga {len(vids)} video** do të kopjohen. Hiq shenjën nga ato që nuk i do; "
+               ":material/play_arrow: e hap videon me programin tënd.")
     n = min(ss.get("vid_n", 30), len(sel))
     from concurrent.futures import ThreadPoolExecutor
 
@@ -1689,27 +1857,36 @@ def videos_dialog(vids):
             if t:
                 st.image(t, width="stretch")
             else:
-                st.caption("🎬 (pa pamje)")
+                st.caption(":material/movie: (pa pamje)")
             kb = int(r.get("madhesia_kb") or 0)
             st.caption(f"**{os.path.basename(p)}**  \n{(r.get('data') or '')[:10] or 'Pa datë'}"
-                       + (f" · ⏱ {_dur(d)}" if d else "") + f" · {core.human_size(kb * 1024)}")
+                       + (f" · :material/schedule: {_dur(d)}" if d else "") + f" · {core.human_size(kb * 1024)}")
             k = _vkey(p)
             if k not in ss:
                 ss[k] = p not in off
             c1, c2 = st.columns([3, 1], vertical_alignment="center")
-            c1.checkbox("✔ Kopjoje", key=k, on_change=_vid_toggle, args=(p,))
-            c2.button("▶", key=f"play_{k}", on_click=open_file, args=(p,), help="Hape videon")
+            c1.checkbox("Kopjoje", key=k, on_change=_vid_toggle, args=(p,))
+            c2.button("", icon=":material/play_arrow:", key=f"play_{k}", on_click=open_file, args=(p,), help="Hape videon")
     b1, b2 = st.columns(2)
     if n < len(sel):
-        b1.button(f"⬇ Shfaq edhe 30 ({n} nga {len(sel)})", on_click=_vid_more, width="stretch")
-    if b2.button("✔ Mbaro", type="primary", width="stretch", key="vid_done"):
+        b1.button(f"Shfaq edhe 30 ({n} nga {len(sel)})", icon=":material/expand_more:", on_click=_vid_more, width="stretch")
+    if b2.button("Mbaro", icon=":material/check:", type="primary", width="stretch", key="vid_done"):
         st.rerun()
 
 
 # ---------------- gjendja e përbashkët e faqeve (Skano · Personat · Rendit) ----------------
-PAGES = {"skano": "faqet/skano.py", "personat": "faqet/personat.py", "databaza": "faqet/databaza.py",
-         "rendit": "faqet/rendit.py",
-         "pema": "faqet/pema_lidhjet.py"}
+PAGES = {"projektet": "faqet/projektet.py", "skano": "faqet/skano.py", "personat": "faqet/personat.py",
+         "rendit": "faqet/rendit.py", "pema": "faqet/pema_lidhjet.py"}
+
+
+def unnamed_count():
+    """Sa persona (të dukshëm, pa të fshehurit) mbeten pa emër; None kur personat s'janë llogaritur ende."""
+    groups = ss.get("groups")
+    if not groups or ss.get("people_for") != id(groups) or "owner" not in ss:
+        return None
+    hidden = ss.get("hidden") or set()
+    roots = {ss.owner.get(g["id"], g["id"]) for g in groups}
+    return sum(1 for r in roots if r not in hidden and not ss.names.get(r, "").strip())
 
 
 def init_state():
@@ -1764,32 +1941,26 @@ def open_scan(sid):
     ss.sources = "\n".join(info.get("dosjet", []))
 
 
-# ---------- Faqja e fillimit (si te ArcGIS Pro): shiriti majtas, "Fillo" me pllaka, "Skanimet e fundit" ----------
+# ---------- Faqja "Projektet": emri + përditësimi majtas; "Fillo" me pllaka dhe "Projektet e fundit" djathtas ----------
 START_CSS = """<style>
 .st-key-start_side{background:var(--st-secondary-background-color, rgba(127,127,127,.08));border-radius:14px;
-  padding:1.25rem 1rem;min-height:72vh}
-.st-key-start_side button{justify-content:flex-start}
+  padding:1.25rem 1rem}
 [class*="st-key-start_tile_"] button{height:7.2rem}
 [class*="st-key-start_tile_"] button span[data-has-shortcut]{flex-direction:column;gap:.55rem}
 [class*="st-key-start_tile_"] button [data-testid="stIconMaterial"]{font-size:2.3rem;color:var(--st-primary-color)}
 [class*="st-key-start_row_"]{border-radius:10px;padding:.15rem .5rem}
-[class*="st-key-start_row_"]:hover{background:var(--st-secondary-background-color, rgba(127,127,127,.1))}
 </style>"""
 
 
-def start_wanted():
-    """Faqja e fillimit del një herë për seancë, kur programi hapet pa skanim të hapur."""
-    return not (ss.get("start_done") or ss.get("records") is not None or os.environ.get("RENDITESI_NO_START"))
-
-
 def _scan_name(h):
-    """Emri i skanimit në listë: emrat e dosjeve (p.sh. 'Pictures · Telefoni'), ose disqet ('D: · E:')."""
+    """Emri i projektit: ai që i dha përdoruesi, ose emrat e dosjeve (p.sh. 'Pictures · Telefoni') / disqet ('D: · E:')."""
+    if (h.get("emri") or "").strip():
+        return h["emri"].strip()
     names = [os.path.basename(d.rstrip("\\/")) or d.rstrip("\\/") for d in h.get("dosjet") or []]
     return " · ".join(names[:3]) + (f" +{len(names) - 3}" if len(names) > 3 else "") or "Skanim"
 
 
 def _start_go(page=None, fn=None, *args):
-    ss.start_done = True
     if fn:
         fn(*args)
     if page:
@@ -1804,6 +1975,11 @@ def _new_from_folder():
         reset()
 
 
+def _my_pictures():
+    ss.sources = str(Path.home() / "Pictures")
+    reset()
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def _update_check(nr, repo):
     import perditeso
@@ -1811,8 +1987,8 @@ def _update_check(nr, repo):
     return perditeso.check()
 
 
-def _start_update():
-    """Përditësimi edhe te faqja e fillimit (si te Skano): 'Ka version të ri' + Përditëso, ose Kontrollo."""
+def update_box(key="start", quiet=False):
+    """'Ka version të ri' + Përditëso. quiet=True: asgjë kur nuk ka version të ri (p.sh. te Skano)."""
     try:
         import perditeso
 
@@ -1836,18 +2012,28 @@ def _start_update():
             st.markdown(f":material/new_releases: **Ka version të ri:** {rem.get('versioni')}"
                         + (f"  \n{rem['shenim']}" if rem.get("shenim") else ""))
             if st.button("Përditëso", icon=":material/system_update:", type="primary", width="stretch",
-                         key="start_update", help="Merr vetëm kodin e ri; emrat, pema dhe fotot e tua nuk preken"):
+                         key=f"{key}_update", help="Merr vetëm kodin e ri; emrat, pema dhe fotot e tua nuk preken"):
                 with st.spinner("Po përditësoj..."):
                     ss.update_msg = perditeso.apply()
                 _update_check.clear()
                 st.rerun()
-    elif st.button("Kontrollo për përditësime", icon=":material/refresh:", type="tertiary", key="start_update_check"):
+    elif not quiet and st.button("Kontrollo për përditësime", icon=":material/refresh:", type="tertiary",
+                                 key=f"{key}_update_check"):
         _update_check.clear()
         st.rerun()
 
 
+def _rename_project(sid, key):
+    historiku.rename(sid, ss.get(key, ""))
+
+
+def _remove_project(sid):
+    delete_scan(sid)
+    st.toast("Projekti u hoq nga lista. Fotot nuk u prekën.", icon=":material/delete:")
+
+
 def start_page():
-    """Ekrani i parë: majtas emri i programit dhe lidhjet, djathtas 'Fillo' (pllaka) dhe lista e skanimeve."""
+    """Faqja Projektet: majtas emri, versioni dhe përditësimi; djathtas 'Fillo një projekt të ri' dhe lista."""
     st.html(START_CSS)
     hist = historiku.items()
     try:
@@ -1860,72 +2046,60 @@ def start_page():
     with side.container(key="start_side", gap="small"):
         st.markdown("### :material/photo_library: Renditësi i Fotove")
         st.caption(f"Versioni {ver}" if ver else "")
-        _start_update()
-        st.space("small")
-        if st.button("Skanim i ri", icon=":material/add_circle:", type="tertiary", key="start_new"):
-            _start_go("skano")
-        if st.button("Hap një dosje...", icon=":material/folder_open:", type="tertiary", key="start_pick",
-                     help="Zgjidh dosjen me foto dhe vazhdo te Skano"):
-            _start_go("skano", _new_from_folder)
-        if st.button("Pema e lidhjeve", icon=":material/account_tree:", type="tertiary", key="start_tree",
-                     help="Pema dhe personat janë të përbashkët për të gjitha skanimet"):
-            _start_go("pema")
-        st.space("large")
-        st.caption("Gjithçka punon në këtë kompjuter. Origjinalet nuk preken.")
-        if st.button("Vazhdo pa hapur asgjë", icon=":material/arrow_forward:", type="tertiary", key="start_close"):
-            _start_go("skano")
+        update_box("start")
+        st.caption("Gjithçka punon në këtë kompjuter. Fotot origjinale nuk preken.")
 
     with main:
-        st.markdown("#### Fillo")
-        tiles = st.columns(4, gap="small")
-        spec = [("folder", "Zgjidh një dosje", ":material/create_new_folder:", "skano", _new_from_folder,
-                 "Zgjidh dosjen me foto, pastaj shtyp 'Skano dhe analizo'"),
-                ("pictures", "Fotot e mia", ":material/image:", "skano", None,
-                 "Dosja Pictures e këtij përdoruesi"),
-                ("pc", "Gjithë PC-ja", ":material/computer:", "skano", whole_pc,
-                 "Dosja jote e përdoruesit + disqet e tjera (D:, E:...)"),
-                ("tree", "Pema e lidhjeve", ":material/account_tree:", "pema", None,
-                 "Familja, shokët dhe kolegët, me fotot e tyre")]
-        for col, (k, label, icon, page, fn, hlp) in zip(tiles, spec):
+        st.markdown("#### Fillo një projekt të ri")
+        tiles = st.columns(3, gap="small")
+        spec = [("folder", "Zgjidh një dosje", ":material/create_new_folder:", _new_from_folder,
+                 "Zgjidh dosjen me foto, pastaj shtyp 'Skano'"),
+                ("pictures", "Fotot e mia", ":material/image:", _my_pictures, "Dosja Pictures e këtij përdoruesi"),
+                ("pc", "Gjithë kompjuteri", ":material/computer:", whole_pc,
+                 "Dosja jote e përdoruesit + disqet e tjera (D:, E:...)")]
+        for col, (k, label, icon, fn, hlp) in zip(tiles, spec):
             if col.button(label, icon=icon, key=f"start_tile_{k}", width="stretch", help=hlp):
-                if k == "pictures":
-                    ss.sources = str(Path.home() / "Pictures")
-                    reset()
-                _start_go(page, fn)
+                _start_go("skano", fn)
 
         st.space("small")
         h1, h2 = st.columns([2, 1.4], vertical_alignment="bottom")
-        h1.markdown("#### Skanimet e fundit")
-        q = h2.text_input("Kërko", key="start_q", placeholder="Kërko te skanimet e fundit...",
-                          icon=":material/search:", label_visibility="collapsed")
+        h1.markdown("#### Projektet e fundit")
+        q = h2.text_input("Kërko", key="start_q", placeholder="Kërko...", icon=":material/search:",
+                          label_visibility="collapsed")
         if not hist:
-            st.info("Ende pa skanime të ruajtura. Fillo me një nga pllakat sipër: çdo skanim ruhet vetë dhe del këtu.",
+            st.info("Ende pa projekte. Fillo me një nga pllakat sipër: çdo skanim ruhet vetë dhe del këtu.",
                     icon=":material/history:")
             return
         t = q.strip().casefold()
         rows = [h for h in hist if not t or t in (_scan_name(h) + " " + " ".join(h.get("dosjet") or [])).casefold()]
         if not rows:
-            st.caption("Asnjë skanim nuk përputhet me kërkimin.")
+            st.caption("Asnjë projekt nuk përputhet me kërkimin.")
+        open_id = ss.get("scan_id") if ss.get("records") is not None else None
         with st.container(border=True, gap=None):
             for h in rows:
                 with st.container(key=f"start_row_{h['id']}"):
-                    c0, c1, c2, c3, c4 = st.columns([0.35, 4.2, 2.2, 1.1, 0.4], vertical_alignment="center",
+                    c0, c1, c2, c3, c4 = st.columns([0.35, 4.2, 2.6, 1.1, 0.45], vertical_alignment="center",
                                                     gap="small")
                     c0.markdown(":material/photo_library:")
-                    c1.markdown(f"**{_scan_name(h)}**")
+                    c1.markdown(f"**{_scan_name(h)}**" + (" :green[· i hapur]" if h["id"] == open_id else ""))
                     c1.caption(" · ".join(d.replace("\\", "\\\\") for d in (h.get("dosjet") or [])[:4]))
-                    c2.caption(f"{h['koha']} · " + f"{h.get('foto', h.get('gjithsej', 0)):,} foto".replace(",", " ")
-                               + (f" · {h['video']} video" if h.get("video") else "")
-                               + (f" · {h['grupe']} grupe fytyrash" if h.get("grupe") else ""))
+                    c2.caption(f"{h['koha']}  \n" + f"{h.get('foto', h.get('gjithsej', 0)):,} foto".replace(",", " ")
+                               + (f" · {h['video']:,} video".replace(",", " ") if h.get("video") else ""))
                     if c3.button("Hape", icon=":material/folder_open:", key=f"start_open_{h['id']}", width="stretch",
                                  type="primary" if h is hist[0] else "secondary",
                                  on_click=open_scan, args=(h["id"],),
                                  help="Rihap rezultatet e ruajtura, pa e lexuar diskun përsëri"):
                         _start_go("skano")
-                    c4.button(":material/delete:", key=f"start_del_{h['id']}", type="tertiary",
-                              on_click=delete_scan, args=(h["id"],),
-                              help="Hiqe nga lista (fotot nuk preken)")
-        st.caption(f"Ruhen {historiku.KEEP} skanimet e fundit. Emrat, pema dhe personat e fshehur janë të "
+                    with c4.popover("", icon=":material/more_horiz:", help="Riemërto ose hiqe nga lista"):
+                        rk = f"start_name_{h['id']}"
+                        if rk not in ss:
+                            ss[rk] = h.get("emri") or ""
+                        st.text_input("Emri i projektit", key=rk, placeholder=_scan_name(h),
+                                      on_change=_rename_project, args=(h["id"], rk))
+                        sure = st.checkbox("Po, hiqe nga lista (fotot nuk preken)", key=f"start_sure_{h['id']}")
+                        st.button("Hiqe nga lista", icon=":material/delete:", key=f"start_del_{h['id']}",
+                                  disabled=not sure, on_click=_remove_project, args=(h["id"],), width="stretch")
+        st.caption(f"Ruhen {historiku.KEEP} projektet e fundit. Emrat, pema dhe personat e fshehur janë të "
                    "përbashkët për të gjitha.")
 
 
@@ -1955,7 +2129,7 @@ def prepare_people():
 def shown_persons(persons):
     """Personat që shfaqen dhe përfshihen: aq sa zgjodhe (ss.show_n, si parazgjedhje 30) + gjithmonë ata me emër."""
     persons = visible(persons)
-    n = min(len(persons), ss.get("show_n") or 30)
+    n = min(len(persons), 30 if ss.get("show_n") is None else int(ss.show_n))  # 0 = vetëm ata me emër
     shown = persons[:n] + [r for r in persons[n:] if ss.names.get(r, "").strip()]
     ss.shown_set = set(shown)  # sugjerimet për fytyrat e hequra: vetëm te këta
     pos = {r: i for i, r in enumerate(shown)}
