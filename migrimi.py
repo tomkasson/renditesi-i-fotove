@@ -34,21 +34,70 @@ _thread = None
 
 
 # ---------------- gjendja ----------------
+# Gjendja mbahet në memorie (e lexojnë kalimi dhe dritarja e progresit, në të njëjtin proces) dhe shkruhet në disk
+# rrallë, për rinisjen. Windows nuk lejon zëvendësimin e një skedari që po lexohet në atë çast (WinError 5): shkrimi
+# provohet disa herë dhe, për progresin, një dështim nuk e ndal kurrë kalimin.
+_lock = threading.Lock()
+_mem = None
+_last_write = 0.0
+
+
+def _read_file():
+    for _ in range(5):
+        try:
+            with open(STATUS, encoding="utf-8") as f:
+                return json.load(f)
+        except FileNotFoundError:
+            return {}
+        except (PermissionError, json.JSONDecodeError):
+            _time.sleep(0.1)
+        except Exception:
+            return {}
+    return {}
+
+
 def status():
-    try:
-        with open(STATUS, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {}
+    with _lock:
+        if _mem is not None:
+            return dict(_mem)
+    return _read_file()
+
+
+def _write(snap):
+    os.makedirs(os.path.dirname(STATUS), exist_ok=True)
+    tmp = STATUS + ".tmp"
+    for _ in range(5):
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(snap, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, STATUS)
+            return True
+        except PermissionError:
+            _time.sleep(0.1)
+    # Zëvendësimi s'lejohet ndërsa dikush e ka hapur skedarin; shkrimi brenda tij po (leximi provon sërish kur gjen
+    # një skedar gjysmë të shkruar).
+    for _ in range(10):
+        try:
+            with open(STATUS, "w", encoding="utf-8") as f:
+                json.dump(snap, f, ensure_ascii=False, indent=1)
+            return True
+        except PermissionError:
+            _time.sleep(0.1)
+    return False
 
 
 def _set(**kw):
-    s = status()
-    s.update(kw, koha=dt.datetime.now().strftime("%d.%m.%Y %H:%M:%S"))
-    os.makedirs(os.path.dirname(STATUS), exist_ok=True)
-    with open(STATUS + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(s, f, ensure_ascii=False, indent=1)
-    os.replace(STATUS + ".tmp", STATUS)
+    """Përditëson gjendjen. Ndryshimet e hapit shkruhen menjëherë; progresi më së shumti çdo 2 sekonda."""
+    global _mem, _last_write
+    with _lock:
+        if _mem is None:
+            _mem = _read_file()
+        _mem.update(kw, koha=dt.datetime.now().strftime("%d.%m.%Y %H:%M:%S"))
+        snap = dict(_mem)
+    important = bool(set(kw) - {"bere", "gjithsej", "projekte", "projekte_gjithsej", "shkarkuar"})
+    if important or _time.time() - _last_write >= 2:
+        if _write(snap):
+            _last_write = _time.time()
 
 
 def running():
@@ -309,11 +358,14 @@ def rollback():
             shutil.copytree(s, d)
         else:
             shutil.copy2(s, d)
+    global _mem
     for p in (ai.MODEL_FILE, STATUS):
         try:
             os.remove(p)
         except OSError:
             pass
+    with _lock:
+        _mem = None
     ai.use_model("sface")
 
 
