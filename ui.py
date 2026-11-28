@@ -517,26 +517,28 @@ def _sug_table(persons):
     cache = ss.get("_sug_cache")
     if cache and cache["sig"] == sig:
         return cache
-    names = sorted(set(named.values()), key=str.casefold)
-    idx = {n: i for i, n in enumerate(names)}
-    E, L = [], []
+    # fytyrat me emër, të renditura sipas emrit (blloqe të njëpasnjëshme → maksimumi për emër me reduceat)
+    by_name = {}
     for r, n in named.items():
         e = _faces_emb(r)
-        E.append(e)
-        L += [idx[n]] * len(e)
-    E = np.concatenate(E) if E else np.zeros((0, 128), np.float32)
-    L = np.asarray(L, np.int64)
-    rows = {}
-    for r in persons:
-        if r in named:
-            continue
-        F = _faces_emb(r)
-        per = np.full(len(names), -1.0, np.float32)
-        if len(F) and len(E):
-            for i in range(0, len(F), 64):
-                m = (F[i:i + 64] @ E.T).max(0)
-                np.maximum.at(per, L, m)
-        rows[r] = per
+        if len(e):
+            by_name.setdefault(n, []).append(e)
+    names = sorted(by_name, key=str.casefold)
+    blocks = [np.concatenate(by_name[n]) for n in names]
+    E = np.concatenate(blocks) if blocks else np.zeros((0, 128), np.float32)
+    starts = np.cumsum([0] + [len(b) for b in blocks[:-1]]).astype(np.int64)
+    # të gjitha fytyrat pa emër njëherësh, në copa (shumë më shpejt se një person në një kohë)
+    unnamed = [r for r in persons if r not in named]
+    Fs = [_faces_emb(r) for r in unnamed]
+    F = np.concatenate(Fs) if Fs else np.zeros((0, 128), np.float32)
+    per_face = np.full((len(F), len(names)), -1.0, np.float32)
+    if len(F) and len(E):
+        for i in range(0, len(F), 1024):
+            per_face[i:i + 1024] = np.maximum.reduceat(F[i:i + 1024] @ E.T, starts, axis=1)
+    rows, at = {}, 0
+    for r, f in zip(unnamed, Fs):
+        rows[r] = per_face[at:at + len(f)].max(0) if len(f) else np.full(len(names), -1.0, np.float32)
+        at += len(f)
     cache = {"sig": sig, "names": names, "rows": rows,
              "root_of": {n: r for r, n in named.items()}}
     ss._sug_cache = cache
@@ -1223,7 +1225,7 @@ def show_all_dialog(r):
         with cols[i % k]:
             st.image(t, width="stretch")
             folder = os.path.basename(os.path.dirname(p)) or os.path.dirname(p)
-            st.caption(f":material/folder: {folder}" + ("" if faces_view else f" · {os.path.basename(p)}"), help=p)
+            st.caption(f":material/folder: {folder}" + ("" if faces_view else f" · {os.path.basename(p)}"))
             key = _rm_key(r, p)
             if key not in ss:
                 ss[key] = False
@@ -1232,7 +1234,7 @@ def show_all_dialog(r):
             pk = _fkey("open", r, p)
             row.button(":material/open_in_new:", key=pk, on_click=open_photo, args=(p,), help=f"Hap foton: {p}")
             row.button(":material/folder_open:", key=pk + "_d", on_click=open_photo, args=(p, True),
-                       help="Hap dosjen me këtë foto të zgjedhur")
+                       help=f"Hap dosjen: {os.path.dirname(p)}")
     b1, b2, b3 = st.columns(3)
     if n < len(paths):
         b1.button(f"Shfaq edhe {min(DLG_N, len(paths) - n)} ({n} nga {len(paths)})", icon=":material/expand_more:", on_click=_more, width="stretch")
@@ -1569,7 +1571,7 @@ def person_grid(tiles):
                               help=f"Shiko të gjitha {n_paths} fotot (dhe hiq ato që s'janë ky person)"):
                     ss.dlg_n = DLG_N
                     show_all_dialog(r)
-                with bar.popover("", icon=":material/more_horiz:", help="Më shumë: gjej, pjesët, eksporto, pema"):
+                with bar.popover("", icon=":material/more_horiz:", help="Më shumë: gjej, grupet, eksporto, pema"):
                     if st.button("Gjej të ngjashëm" + (f" ({strong} shumë të ngjashëm)" if strong else ""),
                                  icon=":material/person_search:", key=gk(f"tfind_{r}"), disabled=not cands,
                                  type="tertiary"):
@@ -1639,10 +1641,10 @@ def db_rows(people):
                 kin = next((pm.role(d, lk, n) for lk in d["links"] if lk["lloji"] in pm.OTHER
                             and {lk["a"], lk["b"]} == {n, une}), "")
         rows.append({"Fytyra": _uri(t) if t else None, "Emri": n or f"· Personi {r + 1}",
-                     "Foto": len(person_paths(r)), "Pjesë": len(members(r)),
+                     "Foto": len(person_paths(r)), "Grupe": len(members(r)),
                      "Gjinia": {"m": "M", "f": "F"}.get((rec or {}).get("gjinia", ""), ""),
                      "Te pema": kin or (f"{links} lidhje" if links else ""),
-                     "Kujtesa": "po" if n in known else "", "Përfshi": "po" if r not in ss.excl else "jo"})
+                     "Njihet": "po" if n in known else "", "Me dosje": "po" if r not in ss.excl else "jo"})
     return rows
 
 
@@ -1668,13 +1670,13 @@ def person_db(people):
                 "Foto": st.column_config.ProgressColumn("Foto", min_value=0,
                                                         max_value=max(x["Foto"] for x in rows) or 1,
                                                         format="%d", width="small"),
-                "Pjesë": st.column_config.NumberColumn("Pjesë", width=60, help="Sa grupe fytyrash janë bashkuar"),
+                "Grupe": st.column_config.NumberColumn("Grupe", width=60, help="Sa grupe fytyrash u bashkuan te ky person"),
                 "Gjinia": st.column_config.TextColumn("Gjinia", width=60),
                 "Te pema": st.column_config.TextColumn("Te pema", help="Si e ke (nga pema e lidhjeve)"),
-                "Kujtesa": st.column_config.TextColumn("Kujtesa", width=70,
-                                                       help="Emri njihet vetë në çdo skanim tjetër"),
-                "Përfshi": st.column_config.TextColumn("Përfshi", width=70,
-                                                       help="Fotot e tij kopjohen te dosja e tij (ndryshohet te karta)"),
+                "Njihet": st.column_config.TextColumn("Njihet", width=70,
+                                                      help="Emri njihet vetë në çdo skanim tjetër"),
+                "Me dosje": st.column_config.TextColumn("Me dosje", width=80,
+                                                        help="Fotot e tij kopjohen te dosja e tij (ndryshohet te karta)"),
             })
         if n < len(people):
             st.button(f"Shfaq edhe ({n} nga {len(people)})", icon=":material/expand_more:", type="tertiary",
@@ -1688,7 +1690,7 @@ def person_db(people):
             with st.container(border=True):
                 st.markdown("#### :material/touch_app: Zgjidh një person")
                 st.caption("Kliko një rresht te tabela: këtu del karta e tij, ku ndryshon emrin, kontrollon fotot, "
-                           "bashkon pjesët dhe e lidh me pemën.")
+                           "bashkon grupet dhe e lidh me pemën.")
         else:
             person_panel(root(r))
 
@@ -1716,16 +1718,16 @@ def person_panel(r):
             ss[key] = name
         c2.text_input("Emri", key=key, placeholder="Kush është?", on_change=_on_name, args=(r, key),
                       help="I njëjti emër te dy persona i bashkon. Ruhet vetë dhe njihet në çdo skanim.")
-        c2.caption(f"Personi {r + 1} · **{len(paths)} foto** · {len(mem)} pjesë"
-                   + (" · :green[në kujtesë]" if name and name in ai.load_people() else ""))
+        c2.caption(f"Personi {r + 1} · **{len(paths)} foto**" + (f" · {len(mem)} grupe të bashkuara" if len(mem) > 1 else "")
+                   + (" · :green[njihet në skanimet e tjera]" if name and name in ai.load_people() else ""))
         ikey = gk(f"inc_{r}")
         if ikey not in ss:
             ss[ikey] = r not in ss.excl
-        c2.toggle("Përfshi në renditje", key=ikey, on_change=_on_inc, args=(r,),
+        c2.toggle("Me dosje te Rendit", key=ikey, on_change=_on_inc, args=(r,),
                   help="Fotot e tij kopjohen te dosja e tij. Të hequrit shkojnë te 'Të tjerë'.")
         faces = face_strip(person_faces(r), 12)
         if faces:  # fytyrat (katrore, nga pjesë të ndryshme): shihet menjëherë nëse ka dikë tjetër brenda
-            st.caption("Fytyrat e tij/saj · nëse sheh dikë tjetër: **Pjesët** → Ndaj ose **Fotot** → Jo ky")
+            st.caption("Fytyrat e tij/saj · nëse sheh dikë tjetër: **Grupet** → Ndaj ose **Fotot** → Jo ky")
             st.image(faces, width=52)
         cands = candidates(r)
         strong = sum(s >= AUTO_PICK for _, s in cands)
@@ -1739,8 +1741,8 @@ def person_panel(r):
                      type="primary" if strong else "secondary", help="Grupe të tjera që i ngjajnë: bashkoji"):
             ss.find_n = 25
             find_dialog(r)
-        if b3.button(f"Pjesët ({len(mem)})", icon=":material/extension:", key=gk(f"dbparts_{r}"), width="stretch",
-                     disabled=len(mem) < 2, help="Grupet që përbëjnë këtë person; ndaj një pjesë të gabuar"):
+        if b3.button(f"Grupet ({len(mem)})", icon=":material/extension:", key=gk(f"dbparts_{r}"), width="stretch",
+                     disabled=len(mem) < 2, help="Grupet që u bashkuan te ky person; ndaj një grup të gabuar"):
             parts_dialog(r)
         for q, s in cands[:2]:  # sugjerimet më të forta, direkt këtu
             q1, q2, q3, q4 = st.columns([0.7, 5, 1, 1], vertical_alignment="center")
@@ -1936,6 +1938,11 @@ def open_scan(sid):
             ai.rename_groups(groups_)  # emrat e dhënë pas atij skanimi
         except Exception:
             pass
+    if groups_ and not info.get("fytyrat"):  # projekt i ruajtur para fytyrave te lista: plotësoje tani
+        try:
+            historiku.set_faces(sid, groups_)
+        except Exception:
+            pass
     ss.records, ss.groups, ss.scan_report = recs_, groups_, rep
     ss.removed, ss.people_for, ss.scan_id, ss.scan_from_hist = {}, None, sid, info
     ss.sources = "\n".join(info.get("dosjet", []))
@@ -2078,9 +2085,15 @@ def start_page():
         with st.container(border=True, gap=None):
             for h in rows:
                 with st.container(key=f"start_row_{h['id']}"):
-                    c0, c1, c2, c3, c4 = st.columns([0.35, 4.2, 2.6, 1.1, 0.45], vertical_alignment="center",
+                    c0, c1, c2, c3, c4 = st.columns([1.1, 4.2, 2.6, 1.1, 0.45], vertical_alignment="center",
                                                     gap="small")
-                    c0.markdown(":material/photo_library:")
+                    fs = [ai.face_thumb(p, tuple(b), size=64, square=True) for p, b in (h.get("fytyrat") or [])
+                          if ai is not None and os.path.exists(p)]
+                    fs = [f for f in fs if f]
+                    if fs:  # fytyrat e personave kryesorë: e njeh projektin menjëherë
+                        c0.image(fs[:3], width=30)
+                    else:
+                        c0.markdown(":material/photo_library:")
                     c1.markdown(f"**{_scan_name(h)}**" + (" :green[· i hapur]" if h["id"] == open_id else ""))
                     c1.caption(" · ".join(d.replace("\\", "\\\\") for d in (h.get("dosjet") or [])[:4]))
                     c2.caption(f"{h['koha']}  \n" + f"{h.get('foto', h.get('gjithsej', 0)):,} foto".replace(",", " ")

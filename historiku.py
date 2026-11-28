@@ -59,6 +59,7 @@ def save(records, groups, report, info):
     info = dict(info, id=sid, koha=now.strftime("%d.%m.%Y %H:%M"),
                 gjithsej=len(records), foto=sum(r["kind"] == "foto" for r in records),
                 video=sum(r["kind"] == "video" for r in records), grupe=len(groups or []),
+                fytyrat=top_faces(groups),
                 mb=round(os.path.getsize(path) / 2 ** 20, 1))
     old = items()
     prev = next((i for i in old if _same(i, info) and i.get("emri")), None)
@@ -86,6 +87,26 @@ def delete_file(sid):
         os.remove(os.path.join(DIR, sid + ".pkl"))
     except OSError:
         pass
+
+
+def top_faces(groups, k=3):
+    """Fytyrat e personave kryesorë (me emër të parët, pastaj më të shpeshtët): [[shtegu, kutia], ...] për listën."""
+    best = sorted(groups or [], key=lambda g: (not (g.get("name") or "").strip(),
+                                               -len({id(r) for r, _ in g["faces"]})))
+    out = []
+    for g in best[:k]:
+        r, f = max(g["faces"], key=lambda x: x[1]["box"][2] * x[1]["box"][3])
+        out.append([r["path"], [float(x) for x in f["box"]]])
+    return out
+
+
+def set_faces(sid, groups):
+    """Ruaj fytyrat e listës për një projekt të ruajtur më parë (pa to)."""
+    data = items()
+    for i in data:
+        if i["id"] == sid:
+            i["fytyrat"] = top_faces(groups)
+    _write_index(data)
 
 
 def rename(sid, name):

@@ -53,7 +53,21 @@ with h1:
 if persons:
     h2.progress(n_named / max(1, len(persons)))
 
-queue = ui.naming_queue(persons) if persons else []
+if persons and not n_named:  # herën e parë: tre hapa të shkurtër, në vend të një muri me ndihmë
+    with st.container(border=True):
+        st.markdown("**:material/waving_hand: Si fillohet**")
+        s1, s2, s3 = st.columns(3)
+        s1.caption("**1 · Jep disa emra.** Te **Të gjithë**, shkruaj emrin te kartat e njerëzve që njeh, nga më të "
+                   "shpeshtët.")
+        s2.caption("**2 · Përgjigju pyetjeve.** Te **Për t'u emërtuar**, AI-ja të pyet për të tjerët që u ngjajnë: "
+                   "**Po** ose **Jo**.")
+        s3.caption("**3 · Rendit.** Te faqja **Rendit**, çdo person me emër merr dosjen e vet.")
+
+if persons and (ss.get("_sug_cache") or {}).get("sig", (None,))[0] != id(groups):  # herën e parë: mijëra fytyra
+    with st.spinner("Po krahasoj fytyrat me personat që njeh (vetëm herën e parë)..."):
+        queue = ui.naming_queue(persons)
+else:
+    queue = ui.naming_queue(persons) if persons else []
 n_nophoto = dbp.nophoto_count() if dbp is not None else 0
 tabs = [ui.VIEW_SUG, ui.VIEW_GRID, ui.VIEW_DB] if persons else []
 if dbp is not None:
