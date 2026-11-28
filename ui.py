@@ -201,7 +201,7 @@ def init_people(groups):
     # ss.face_no {(grupi, foto): {grupet}} = personat ku u tha "jo" (mos i sugjero më)
     ss.moved, ss.dismissed, ss.face_no, ss.gidx = {}, set(), {}, {}
     ss.gpaths = [frozenset(r["path"] for r, _ in g["faces"]) for g in groups]
-    ss.C = np.stack([g["centroid"] for g in groups]).astype(np.float32) if groups else np.zeros((0, 128), np.float32)
+    ss.C = np.stack([g["centroid"] for g in groups]).astype(np.float32) if groups else np.zeros((0, _dim()), np.float32)
     first = {}
     for g in groups:  # grupet që njohën të njëjtin emër nga herët e kaluara = një person
         n = (g.get("name") or "").strip()
@@ -502,12 +502,19 @@ SUG_SURE = 0.65    # "shumë e sigurt"
 SUG_MARGIN = 0.05  # emri i parë duhet të jetë qartë më i ngjashëm se i dyti (vëllezër, fëmijë)
 
 
+def _dim():
+    """Gjatësia e gjurmës së fytyrës: 128 me SFace, 512 me ArcFace."""
+    C = ss.get("C")
+    return int(C.shape[1]) if C is not None and len(C.shape) == 2 and C.shape[1] else (
+        512 if getattr(ai, "MODEL", "sface") == "arc" else 128)
+
+
 def _faces_emb(r):
     rows = []
     for g in members(r):
         rm = removed(g)
         rows += [f["emb"] for x, f in ss.groups[g]["faces"] if x["path"] not in rm]
-    return np.asarray(rows, np.float32).reshape(-1, 128) if rows else np.zeros((0, 128), np.float32)
+    return np.asarray(rows, np.float32).reshape(len(rows), -1) if rows else np.zeros((0, _dim()), np.float32)
 
 
 def _sug_table(persons):
@@ -525,12 +532,12 @@ def _sug_table(persons):
             by_name.setdefault(n, []).append(e)
     names = sorted(by_name, key=str.casefold)
     blocks = [np.concatenate(by_name[n]) for n in names]
-    E = np.concatenate(blocks) if blocks else np.zeros((0, 128), np.float32)
+    E = np.concatenate(blocks) if blocks else np.zeros((0, _dim()), np.float32)
     starts = np.cumsum([0] + [len(b) for b in blocks[:-1]]).astype(np.int64)
     # të gjitha fytyrat pa emër njëherësh, në copa (shumë më shpejt se një person në një kohë)
     unnamed = [r for r in persons if r not in named]
     Fs = [_faces_emb(r) for r in unnamed]
-    F = np.concatenate(Fs) if Fs else np.zeros((0, 128), np.float32)
+    F = np.concatenate(Fs) if Fs else np.zeros((0, _dim()), np.float32)
     per_face = np.full((len(F), len(names)), -1.0, np.float32)
     if len(F) and len(E):
         for i in range(0, len(F), 1024):
@@ -2030,6 +2037,96 @@ def update_box(key="start", quiet=False):
         st.rerun()
 
 
+def _migrimi():
+    try:
+        import migrimi
+
+        return fresh(migrimi)
+    except Exception:
+        return None
+
+
+@st.fragment(run_every=3)
+def _migration_progress(mg):
+    s = mg.status()
+    step = {"kopja": "Po bëj kopjen rezervë...", "fytyrat": "Po rianalizoj fytyrat...",
+            "emrat": "Po bart emrat, korrigjimet dhe të fshehurit...", "projektet": "Po rigrupoj projektet..."}
+    st.caption(step.get(s.get("hapi"), "Duke punuar..."))
+    if s.get("hapi") == "fytyrat" and s.get("gjithsej"):
+        st.progress(min(1.0, s.get("bere", 0) / s["gjithsej"]),
+                    text=f"{s.get('bere', 0):,} nga {s['gjithsej']:,} foto me fytyra".replace(",", " "))
+    elif s.get("hapi") == "projektet" and s.get("projekte_gjithsej"):
+        st.progress(s.get("projekte", 0) / s["projekte_gjithsej"])
+    if st.button("Ndal (vazhdon më vonë)", icon=":material/pause:", key="mg_stop", width="stretch"):
+        mg.stop()
+    if not mg.running():
+        st.rerun()  # mbaroi, u ndal ose dështoi: rifresko kutinë
+
+
+def face_model_box():
+    """Njohja e fytyrave: kalimi te ArcFace (Hapi 2.3), me progres, ndalim dhe kthim mbrapsht."""
+    mg = _migrimi()
+    if mg is None or ai is None:
+        return
+    s = mg.status()
+    if not os.path.exists(ai.ARCFACE):  # modeli s'është në git: shkarkohet një herë, me pëlqimin e përdoruesit
+        with st.container(border=True, gap="small"):
+            st.markdown(":material/face: **Njohje më e mirë e fytyrave**")
+            if mg.downloading():
+                st.caption(f"Po shkarkoj modelin... {s.get('shkarkuar', 0) / 2**20:.0f} nga "
+                           f"{mg.MODEL_ZIP_SIZE / 2**20:.0f} MB")
+                st.button("Rifresko", icon=":material/refresh:", key="mg_dl_refresh", type="tertiary")
+                return
+            if s.get("shkarkimi") == "gabim":
+                st.error(f"Shkarkimi dështoi: {s.get('gabim_shkarkimi', '')}", icon=":material/error:")
+            st.caption("Modeli ArcFace e njeh më mirë të njëjtin person në mosha dhe kënde të ndryshme. Shkarkohet "
+                       "një herë (~289 MB nga faqja zyrtare e InsightFace në GitHub; mbahen 174 MB). Lejohet vetëm "
+                       "për përdorim personal, jo-komercial.")
+            if st.button("Shkarko modelin", icon=":material/download:", key="mg_dl", width="stretch"):
+                mg.start_download()
+                st.rerun()
+        return
+    with st.container(border=True, gap="small"):
+        if ai.MODEL == "arc" and s.get("hapi") in (None, "gati"):
+            st.markdown(":material/face: **Njohja e fytyrave:** ArcFace")
+            rep = s.get("raporti") or {}
+            if rep:
+                st.caption(f"Emrat e bartur: **{rep.get('emra_pas', 0)}** nga {rep.get('emra_para', 0)} · "
+                           f"fytyra: {rep.get('fytyra_te_bartura', 0):,}".replace(",", " ")
+                           + (f" · pa fytyra në projektet: {', '.join(rep['emra_pa_fytyra'][:5])}"
+                              if rep.get("emra_pa_fytyra") else ""))
+            with st.popover("Kthehu te modeli i vjetër", icon=":material/undo:", width="stretch"):
+                st.caption("Kthen të dhënat nga kopja rezervë e bërë para kalimit (emrat e dhënë pas kalimit humbin).")
+                if st.checkbox("Po, kthehu te SFace", key="mg_rb_sure") and st.button(
+                        "Kthehu", type="primary", key="mg_rb"):
+                    mg.rollback()
+                    st.success("U kthye. **Mbyll dhe hape përsëri programin.**", icon=":material/undo:")
+            return
+        if ai.MODEL == "sface" and s.get("hapi") == "gati":
+            st.success("Kalimi te ArcFace mbaroi. **Mbyll dhe hape përsëri programin** që të përdoret.",
+                       icon=":material/check_circle:")
+            return
+        st.markdown(":material/face: **Njohje më e mirë e fytyrave**")
+        if mg.running():
+            _migration_progress(mg)
+            return
+        if s.get("hapi") == "gabim":
+            st.error("Kalimi ndaloi me një gabim. Të dhënat e tua janë të paprekura (ose te kopja rezervë).",
+                     icon=":material/error:")
+            with st.expander("Detajet"):
+                st.code(s.get("gabim", ""), language=None)
+        st.caption("ArcFace e njeh më mirë të njëjtin person në mosha dhe kënde të ndryshme. Emrat, pema, korrigjimet "
+                   "dhe të fshehurit ruhen; para kalimit bëhet kopje rezervë. Zgjat 1–3 orë (një herë); mund ta "
+                   "ndalësh dhe ta vazhdosh.")
+        if s.get("hapi") == "ndalur" and s.get("gjithsej"):
+            st.progress(s.get("bere", 0) / s["gjithsej"],
+                        text=f"Ndalur te {s.get('bere', 0):,} nga {s['gjithsej']:,}".replace(",", " "))
+        label = "Vazhdo kalimin" if s.get("hapi") else "Kalo te ArcFace"  # i ndalur, me gabim ose programi u mbyll
+        if st.button(label, icon=":material/rocket_launch:", type="primary", key="mg_start", width="stretch"):
+            mg.start()
+            st.rerun()
+
+
 def _rename_project(sid, key):
     historiku.rename(sid, ss.get(key, ""))
 
@@ -2054,6 +2151,7 @@ def start_page():
         st.markdown("### :material/photo_library: Renditësi i Fotove")
         st.caption(f"Versioni {ver}" if ver else "")
         update_box("start")
+        face_model_box()
         st.caption("Gjithçka punon në këtë kompjuter. Fotot origjinale nuk preken.")
 
     with main:
@@ -2242,3 +2340,13 @@ def person_cards(shown):
                           help="Po, është i njëjti person: bashkoji")
                 c4.button(":material/close:", key=gk(f"n_{r}_{q}"), on_click=_nope_cb, args=(r, q),
                           width="stretch", help="Jo, është tjetër person: mos e sugjero më")
+
+
+# ---------- pragjet e ndërfaqes sipas modelit të fytyrave (si ai.THRESHOLDS) ----------
+UI_THRESHOLDS = {
+    "sface": {"AUTO_PICK": 0.80, "SUGGEST_MIN": 0.45, "FACE_SUGGEST_MIN": 0.55, "SIMILAR_FACE": 0.60,
+              "SUG_MIN": 0.55, "SUG_SURE": 0.65, "SUG_MARGIN": 0.05},
+    "arc": {"AUTO_PICK": 0.80, "SUGGEST_MIN": 0.30, "FACE_SUGGEST_MIN": 0.48, "SIMILAR_FACE": 0.57,
+            "SUG_MIN": 0.48, "SUG_SURE": 0.62, "SUG_MARGIN": 0.06},
+}
+globals().update(UI_THRESHOLDS[getattr(ai, "MODEL", "sface") if ai is not None else "sface"])

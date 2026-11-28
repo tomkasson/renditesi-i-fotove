@@ -7,3 +7,6 @@ __pycache__/
 CLAUDE.md
 tests/
 .claude/
+
+# ArcFace (174 MB, shkarkohet nga programi: migrimi.download_model)
+models/arcface_w600k_r50.onnx

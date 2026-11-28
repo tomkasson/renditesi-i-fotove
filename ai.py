@@ -20,6 +20,20 @@ CACHE = paths.data("analiza.pkl")
 PEOPLE = paths.data("personat.json")
 YUNET = os.path.join(MODELS, "face_detection_yunet_2023mar.onnx")
 SFACE = os.path.join(MODELS, "face_recognition_sface_2021dec.onnx")
+# ArcFace (InsightFace buffalo_l, w600k_r50; vetëm për përdorim jo-komercial): gjurmë 512, shumë më i mirë me moshën
+# dhe këndin. Nuk është në git (174 MB): shkarkohet një herë. Përdoret vetëm pasi të dhënat kalojnë te ai (migrimi.py).
+ARCFACE = os.path.join(MODELS, "arcface_w600k_r50.onnx")
+MODEL_FILE = paths.data("modeli_fytyrave.json")
+
+
+def current_model():
+    """'arc' pasi të dhënat e përdoruesit kaluan te ArcFace (dhe modeli ekziston), përndryshe 'sface'."""
+    try:
+        with open(MODEL_FILE, encoding="utf-8") as f:
+            m = json.load(f).get("model")
+    except Exception:
+        m = None
+    return "arc" if m == "arc" and os.path.exists(ARCFACE) else "sface"
 
 # (çelësi, emri shqip, foto reale?, e përfshirë si parazgjedhje?, përshkrimet për CLIP)
 CATEGORIES = [
@@ -80,9 +94,10 @@ def save_cache(c):
 
 # ---------------- modelet ----------------
 class Analyzer:
-    def __init__(self, do_content=True, do_faces=True):
+    def __init__(self, do_content=True, do_faces=True, model=None):
         self.clip = None
-        self.det = self.rec = None
+        self.det = self.rec = self.arc = None
+        self.model = model or MODEL
         if do_content:
             import open_clip
             import torch
@@ -105,7 +120,9 @@ class Analyzer:
 
             self.cv2 = cv2
             self.det = cv2.FaceDetectorYN.create(YUNET, "", (320, 320), 0.85, 0.3, 5000)
-            self.rec = cv2.FaceRecognizerSF.create(SFACE, "")
+            self.rec = cv2.FaceRecognizerSF.create(SFACE, "")  # alignCrop (112×112) vlen edhe për ArcFace
+            if self.model == "arc":
+                self.arc = cv2.dnn.readNetFromONNX(ARCFACE)
 
     def classify(self, images):
         torch, model, pre, tfeat, owner = self.clip
@@ -137,11 +154,39 @@ class Analyzer:
             if min(w, h) < 24:  # fytyrë shumë e vogël, e pasigurt
                 continue
             crop = self.rec.alignCrop(bgr, d)
-            e = self.rec.feature(crop).flatten().astype(np.float32)
+            if self.arc is not None:
+                self.arc.setInput(cv2.dnn.blobFromImage(crop, 1 / 127.5, (112, 112), (127.5, 127.5, 127.5),
+                                                        swapRB=True))
+                e = self.arc.forward().flatten().astype(np.float32)
+            else:
+                e = self.rec.feature(crop).flatten().astype(np.float32)
             e /= np.linalg.norm(e) + 1e-9
             box = (float(d[0]) / W, float(d[1]) / H, float(w) / W, float(h) / H)  # në përqindje
-            res.append({"box": box, "emb": e})
+            f = {"box": box, "emb": e, "q": face_quality(cv2, crop, d)}
+            if self.arc is not None:
+                f["m"] = "arc"
+            res.append(f)
         return res
+
+
+def faces_model(faces):
+    """Me cilin model janë bërë gjurmët e këtyre fytyrave ('sface' ose 'arc'); listë bosh = cilido."""
+    ms = {f.get("m", "sface") for f in faces or []}
+    return ms.pop() if len(ms) == 1 else (MODEL if not ms else "përzier")
+
+
+def face_quality(cv2, crop, d):
+    """Cilësia e një fytyre: s = besueshmëria e zbulimit (YuNet), sh = mprehtësia (varianca e Laplacian-it te prerja
+    112×112), y = sa nga anash (0 = ballë për ballë; hunda larg mesit të syve → afër 1)."""
+    try:
+        g = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        sharp = float(cv2.Laplacian(g, cv2.CV_64F).var())
+    except Exception:
+        sharp = -1.0
+    (rx, ry), (lx, ly), (nx, ny) = (d[4], d[5]), (d[6], d[7]), (d[8], d[9])
+    eye = max(abs(lx - rx), 1e-6)
+    yaw = abs(nx - (rx + lx) / 2) / eye
+    return {"s": round(float(d[14]), 3), "sh": round(sharp, 1), "y": round(float(yaw), 3)}
 
 
 def _decide(per, r):
@@ -169,6 +214,8 @@ def analyze(records, do_content, do_faces, progress=None, batch=16):
             r["cat"], r["conf"], r["faces"] = "video", 1.0, []
             continue
         c = cache.get(_key(r), {})
+        if do_faces and "faces" in c and faces_model(c["faces"]) != MODEL:
+            c = {k: v for k, v in c.items() if k != "faces"}  # fytyrat e modelit tjetër: rianalizohen
         if do_faces and "faces" in c:
             r["faces"] = c["faces"]
         if do_content and "per" in c:
@@ -219,7 +266,23 @@ CLUSTER_SIM = 0.45  # ngjashmëria mesatare minimale e një fytyre me anëtarët
 SMALL_SIM = 0.55    # për fytyrat e vogla (më pak të besueshme) kërkohet më shumë ngjashmëri
 MIN_FACE = 0.04     # fytyrat më të ngushta se 4% e fotos (njerëz në sfond) nuk krijojnë persona
 MIN_PHOTOS = 1      # edhe personat që dalin në 1-2 foto (filtri te Personat i ndan sipas numrit të fotove)
-GROUPS_VERSION = 2  # rritet kur ndryshon mënyra si bëhen grupet: skanimet e ruajtura rigrupohen kur hapen
+GROUPS_VERSION = 3  # rritet kur ndryshon mënyra si bëhen grupet: skanimet e ruajtura rigrupohen kur hapen
+# Filtri i cilësisë: një fytyrë që s'i ngjan askujt bëhet person më vete vetëm kur është e qartë. Të tjerat (sfond,
+# të turbullta, nga anash) shkojnë te 'Të tjerë', përveç kur i ngjajnë qartë një emri që njeh programi.
+SOLO_MIN = 0.07     # gjerësia minimale (pjesë e fotos); te skanimi i përdoruesit nën këtë ishin 693 nga 1369 të vetmet
+SOLO_SCORE = 0.80   # besueshmëria minimale e zbulimit
+SOLO_SHARP = 40.0   # mprehtësia minimale (fytyrat e skanuara pa këtë vlerë kontrollohen vetëm me gjerësinë)
+SOLO_YAW = 0.35     # sa nga anash lejohet
+
+
+def solo_ok(f):
+    """A është kjo fytyrë aq e qartë sa të bëhet person më vete (kur s'i ngjan askujt)?"""
+    if f["box"][2] < SOLO_MIN:
+        return False
+    q = f.get("q")
+    if not q:
+        return True
+    return q.get("s", 1) >= SOLO_SCORE and (q.get("sh", -1) < 0 or q["sh"] >= SOLO_SHARP) and q.get("y", 0) <= SOLO_YAW
 SAMPLE = 5000       # sa fytyra grupohen njëherësh (memoria rritet me katrorin e këtij numri)
 
 
@@ -322,17 +385,19 @@ def cluster_faces(records):
     X = np.stack([f["emb"] for _, f in items]).astype(np.float32)
     W = np.array([f["box"][2] for _, f in items])
     labels = _cached_labels(X, W)
+    known, rejected = load_people(), load_rejected()
+    known = {n: np.asarray(vs, dtype=np.float32) for n, vs in known.items() if vs}  # një herë, jo për çdo grup
+    rejected = {n: np.asarray(vs, dtype=np.float32) for n, vs in rejected.items() if vs}
     groups = {}
     solo = int(np.max(labels)) + 1 if len(labels) else 0
     for (r, f), lab in zip(items, labels):
         if lab < 0:
             if f["box"][2] < MIN_FACE:  # fytyrë e vogël në sfond pa grup: jo person më vete
                 continue
+            if not solo_ok(f) and not name_for(_unit(f["emb"]), known, rejected):
+                continue  # e paqartë dhe s'i ngjan askujt që njeh: te 'Të tjerë', jo person më vete
             lab, solo = solo, solo + 1  # fytyrë e qartë që s'i ngjan askujt: person që del vetëm një herë
         groups.setdefault(int(lab), []).append((r, f))
-    known, rejected = load_people(), load_rejected()
-    known = {n: np.asarray(vs, dtype=np.float32) for n, vs in known.items() if vs}  # një herë, jo për çdo grup
-    rejected = {n: np.asarray(vs, dtype=np.float32) for n, vs in rejected.items() if vs}
     out = []
     for lab, members in groups.items():
         # Një person = foto të ndryshme; mos e numëro dy herë të njëjtën foto
@@ -410,7 +475,7 @@ def is_hidden(cen, hidden, known=None):
     s = float(np.max(np.asarray(hidden, dtype=np.float32) @ cen))
     if s < HIDE_SIM:
         return False
-    best_name = max((float(np.max(np.asarray(vs, dtype=np.float32) @ cen)) for vs in (known or {}).values() if vs),
+    best_name = max((float(np.max(np.asarray(vs, dtype=np.float32) @ cen)) for vs in (known or {}).values() if len(vs)),
                     default=0.0)
     return s > best_name
 
@@ -732,3 +797,26 @@ def face_thumb(path, box, size=96, square=False):
             return fp
     except Exception:
         return None
+
+
+# ---------------- pragjet sipas modelit ----------------
+# Ngjashmëritë e ArcFace janë në një shkallë tjetër nga ato të SFace: çdo prag ka vlerën e vet (kalibruar mbi
+# fytyrat me emër të përdoruesit, shih PLANI.md, Hapi 2.3).
+THRESHOLDS = {
+    "sface": {"CLUSTER_SIM": 0.45, "SMALL_SIM": 0.55, "NAME_SIM": 0.60, "HIDE_SIM": 0.60, "REJECT_SIM": 0.90,
+              "FIX_SAME": 0.85, "SAME_PART": 0.95},
+    # ArcFace: të njëjtët p10=0.613 p50=0.797; të tjerët p50=0.288 p90=0.390 p98=0.558 (te SFace: 0.440 / 0.513 /
+    # 0.584). Çdo prag i SFace u kthye në pragun me të njëjtën përqindje te "të tjerët" (28.11, 2275 fytyra me emër).
+    "arc": {"CLUSTER_SIM": 0.33, "SMALL_SIM": 0.48, "NAME_SIM": 0.57, "HIDE_SIM": 0.57, "REJECT_SIM": 0.88,
+            "FIX_SAME": 0.80, "SAME_PART": 0.95},
+}
+
+
+def use_model(m):
+    """Vendos modelin dhe pragjet e tij për këtë proces (programi e lexon një herë kur niset)."""
+    global MODEL
+    MODEL = m
+    globals().update(THRESHOLDS[m])
+
+
+use_model(current_model())
